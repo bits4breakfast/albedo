@@ -46,6 +46,7 @@ import { modalOpen } from './ui/focusAreas';
 import { remoteControlItem, useRemotePending } from './ui/RemoteMark';
 import type { TaskActions } from './ui/taskMenuItems';
 import { useTaskMenuFacts } from './ui/useTaskMenuFacts';
+import { isPinned } from './ui/pinned';
 import ModelPicker from './ui/ModelPicker';
 import { renameTaskAndSession } from './ui/taskRename';
 import ShellTerminal from './ui/ShellTerminal';
@@ -124,6 +125,9 @@ export default function App() {
     rename,
     setSummary,
     markSeen,
+    setPinned,
+    pinMove,
+    dropPin,
   } = useTasks();
 
   /** Tasks whose terminal has been brought up. Kept alive until the task goes. */
@@ -799,6 +803,7 @@ export default function App() {
     setTaskListCollapsed,
     editorShowing,
     setRenaming,
+    togglePin: (task) => void setPinned(task.id, !isPinned(task)),
   });
 
   // --- render --------------------------------------------------------------
@@ -912,8 +917,11 @@ export default function App() {
         select(task.id);
         setUnreviewedPr(task);
       },
+      // Pinned (#469): where the task sits in the list, nothing about it.
+      pin: (task, pinned) => void setPinned(task.id, pinned),
+      pinMove: (task, dir) => pinMove(task.id, dir),
     }),
-    [select, setMoveTarget, setDone, openFollowUp, openFork, setEndIntent, setArchiveTarget],
+    [select, setMoveTarget, setDone, openFollowUp, openFork, setEndIntent, setArchiveTarget, setPinned, pinMove],
   );
 
   return (
@@ -996,6 +1004,7 @@ export default function App() {
             onSelect={select}
             onNew={() => setNewTaskOpen(true)}
             actions={taskActions}
+            onDropPin={dropPin}
             onRename={saveTitle}
             onSummary={saveSummary}
             onRenameClosed={() => {

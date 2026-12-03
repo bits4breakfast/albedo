@@ -15,7 +15,7 @@ function task(over: Partial<Task> = {}): Task {
   return {
     id: 7, title: 'Fix login retry', projectId: 1, repoPath: '/r/app', baseBranch: 'main', branch: 'fix-login',
     worktreePath: '/w/fix-login', sessionId: 's7', ownsWorktree: true, createdBranch: true, kind: 'work',
-    status: 'idle', createdAt: 1, lastActivityAt: 1, seenAt: null, summary: null, reviewUrl: null, apiError: null, apiErrorText: null, spunFromTaskId: null,
+    status: 'idle', createdAt: 1, lastActivityAt: 1, seenAt: null, summary: null, reviewUrl: null, apiError: null, apiErrorText: null, spunFromTaskId: null, pinnedPosition: null,
     ...over,
   };
 }
@@ -34,8 +34,8 @@ const facts = (over: Partial<TaskMenuFacts> = {}): TaskMenuFacts => ({
 const pr = (state: PrStatus['state']): PrStatus =>
   ({ number: 1, url: 'u', title: 'p', state, headRefName: 'b', baseRefName: 'main', headSha: '', mergedAt: null, review: null, checks: { kind: 'none' }, lines: [] }) as PrStatus;
 
-/** Every action but Create PR without Review… (#464), which has a test of its own. */
-function allActions(): Required<Omit<TaskActions, 'createPrUnreviewed'>> {
+/** Every action but Create PR without Review… (#464) and the pins (#469), which have tests of their own. */
+function allActions(): Required<Omit<TaskActions, 'createPrUnreviewed' | 'pin' | 'pinMove'>> {
   return {
     remind: vi.fn(),
     guide: vi.fn(),
@@ -177,5 +177,65 @@ describe('taskMenuItems', () => {
     expect(actions.archive).toHaveBeenCalledWith(t);
     expect(actions.delete).toHaveBeenCalledWith(t);
     expect(actions.setDone).toHaveBeenCalledWith(t, true);
+  });
+});
+
+describe('Pin, Unpin, Move Up and Move Down (#469)', () => {
+  const withPins = (pinMove: TaskActions['pinMove'] = () => null) => ({ ...allActions(), pin: vi.fn(), pinMove });
+
+  it('offers Pin first, in a group of its own, with its key', () => {
+    const actions = withPins();
+    const items = taskMenuItems(task(), facts(), actions, () => {});
+    expect(shape(items).startsWith('pin / rename remind guide / compact')).toBe(true);
+    const pin = byId(items, 'pin')!;
+    expect(pin).toMatchObject({ label: 'Pin', aside: '⌥⌘P' });
+    pin.onSelect();
+    expect(actions.pin).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }), true);
+  });
+
+  it('reads Unpin on a pinned task, with Move Up and Move Down where they would move it', () => {
+    const up = vi.fn();
+    const down = vi.fn();
+    const pinMove = vi.fn((_t: Task, dir: -1 | 1) => (dir === -1 ? up : down));
+    const actions = withPins(pinMove);
+    const pinned = task({ pinnedPosition: 2 });
+    const items = taskMenuItems(pinned, facts(), actions, () => {});
+    expect(shape(items).startsWith('pin pin-up pin-down / rename')).toBe(true);
+    expect(byId(items, 'pin')?.label).toBe('Unpin');
+    byId(items, 'pin')!.onSelect();
+    expect(actions.pin).toHaveBeenCalledWith(pinned, false);
+    expect(byId(items, 'pin-up')?.label).toBe('Move Up');
+    expect(byId(items, 'pin-down')?.label).toBe('Move Down');
+    byId(items, 'pin-up')!.onSelect();
+    expect(up).toHaveBeenCalledTimes(1);
+    byId(items, 'pin-down')!.onSelect();
+    expect(down).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves out a move there is none for: the top has no Move Up, the bottom no Move Down', () => {
+    const top = taskMenuItems(task({ pinnedPosition: 1 }), facts(), withPins((_t, dir) => (dir === 1 ? () => {} : null)));
+    expect(ids(top)).toContain('pin-down');
+    expect(ids(top)).not.toContain('pin-up');
+    const only = taskMenuItems(task({ pinnedPosition: 1 }), facts(), withPins(() => null));
+    expect(ids(only)).not.toContain('pin-up');
+    expect(ids(only)).not.toContain('pin-down');
+  });
+
+  it('never asks for moves on a task that is not pinned', () => {
+    const pinMove = vi.fn(() => () => {});
+    const items = taskMenuItems(task(), facts(), withPins(pinMove));
+    expect(pinMove).not.toHaveBeenCalled();
+    expect(ids(items)).not.toContain('pin-up');
+  });
+
+  it('pins a chat, and offers no Pin on a Done, archived or review task', () => {
+    expect(ids(taskMenuItems(task({ kind: 'chat', branch: '' }), facts(), withPins()))).toContain('pin');
+    expect(ids(taskMenuItems(task({ status: 'done' }), facts(), withPins()))).not.toContain('pin');
+    expect(ids(taskMenuItems(task({ status: 'archived' }), facts(), withPins()))).not.toContain('pin');
+    expect(ids(taskMenuItems(task({ reviewUrl: 'https://github.com/o/r/pull/1' }), facts(), withPins()))).not.toContain('pin');
+  });
+
+  it('is not offered without a handler, like every other action', () => {
+    expect(ids(taskMenuItems(task(), facts(), allActions()))).not.toContain('pin');
   });
 });

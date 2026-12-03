@@ -1,5 +1,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, MutableRefObject, ReactNode } from 'react';
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  MutableRefObject,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+} from 'react';
 import type { Project, Task } from '../types';
 import { ContextMeter, contextLevel, contextReadout, contextTitle } from './StatusDot';
 import { parseIssueKey } from '../lib/issueKey';
@@ -26,7 +32,8 @@ import {
   compareInGroup,
   GROUP_ORDER,
   GROUP_TITLE,
-  groupOf,
+  listGroupOf,
+  stateWord,
   stoppedOnError,
   wantsWorkProbe,
   type GroupFacts,
@@ -35,7 +42,8 @@ import {
 import { reviewingTaskIds, useGuideStoreVersion } from '../guide/store';
 import { gateOf, gateRowText, useGateReads, useGateVersion } from '../guide/gate';
 import { prUnknown } from '../gh/prFailures';
-import { ChatIcon } from './icons';
+import { ChatIcon, PinIcon } from './icons';
+import { isPinned } from './pinned';
 import RemoteMark from './RemoteMark';
 import { BackgroundMark } from './BackgroundWork';
 import { useDraftTaskIds } from './transcript/drafts';
@@ -81,6 +89,11 @@ export interface TaskListProps {
    * right-click menu still opens).
    */
   actions?: TaskActions;
+  /**
+   * A pinned row dragged to a new place in Pinned (#469): just before
+   * `beforeId`, or at the end (null). Absent, Pinned's rows do not drag.
+   */
+  onDropPin?: (id: number, beforeId: number | null) => void;
   /**
    * Saves a new title (already cleaned, and different). Offered in the row
    * menu as "Rename Task…", which edits the title in place on the row.
@@ -200,6 +213,7 @@ export default function TaskList({
   attention,
   onNew,
   actions,
+  onDropPin,
   onRename,
   onSummary,
   onRenameClosed,
@@ -374,28 +388,44 @@ export default function TaskList({
   useReviewWorkProbes(probes);
 
 
-  const sections = useMemo(() => {
+  /*
+   * Each task's group, and the state that group stands for: the same but in
+   * Pinned (#469), whose rows say their state in words.
+   */
+  const { sections, stateOf } = useMemo(() => {
     const none: GroupFacts = { finishedAt: null, pr: undefined, work: undefined };
     const factsOf = (t: Task) => facts.get(t.id) ?? none;
     const buckets = new Map<GroupKey, Task[]>();
+    const states = new Map<number, GroupKey>();
     for (const key of GROUP_ORDER) buckets.set(key, []);
-    for (const task of tasks) buckets.get(groupOf(task, factsOf(task)))?.push(task);
+    for (const task of tasks) {
+      const { group, state } = listGroupOf(task, factsOf(task));
+      states.set(task.id, state);
+      buckets.get(group)?.push(task);
+    }
     for (const [key, list] of buckets) {
       list.sort((a, b) => compareInGroup(key, a, factsOf(a), b, factsOf(b)));
     }
-    return GROUP_ORDER.map((key) => ({ key, tasks: buckets.get(key) ?? [] })).filter(
-      (g) => g.tasks.length > 0,
-    );
+    return {
+      sections: GROUP_ORDER.map((key) => ({ key, tasks: buckets.get(key) ?? [] })).filter((g) => g.tasks.length > 0),
+      stateOf: states,
+    };
   }, [tasks, facts]);
 
   // My Review's rows say what is left of your own review (#464): a guide's
   // branch is read once per finish, so "guide out of date" needs no visit.
   const gateVersion = useGateVersion();
-  const mineTasks = useMemo(() => sections.find((g) => g.key === 'mine')?.tasks ?? [], [sections]);
+  // Pinned ones too (#469): their row says the same.
+  const mineTasks = useMemo(() => tasks.filter((t) => stateOf.get(t.id) === 'mine'), [tasks, stateOf]);
   useGateReads(mineTasks);
   // Read through the gate's cache; `gateVersion` and `guideVersion` redraw.
   void gateVersion;
   const mineGate = (task: Task): string => gateRowText(gateOf(task.id), getPrStatus(task.id)?.state);
+  /** The group a row's marks are drawn for: its state's, in Pinned (#469). */
+  const metaGroupOf = (task: Task, group: GroupKey): GroupKey =>
+    group === 'pinned' ? (stateOf.get(task.id) ?? 'quiet') : group;
+  const gateFor = (task: Task, group: GroupKey): string | null =>
+    metaGroupOf(task, group) === 'mine' ? mineGate(task) : null;
 
   /** Render order — the order arrow keys and ⌘1..9 walk. */
   const ordered = useMemo(() => sections.flatMap((g) => g.tasks), [sections]);
@@ -495,9 +525,114 @@ export default function TaskList({
    * every render does not redraw every row; each call still reaches the
    * newest handler, as it did when the rows were drawn inline.
    */
-  const handlers = useRef({ onSelect, onRename, onSummary, onRenameClosed });
-  handlers.current = { onSelect, onRename, onSummary, onRenameClosed };
-  const rowSelect = useCallback((id: number) => handlers.current.onSelect(id), []);
+  const handlers = useRef({ onSelect, onRename, onSummary, onRenameClosed, onDropPin });
+  handlers.current = { onSelect, onRename, onSummary, onRenameClosed, onDropPin };
+
+  /*
+   * Reordering Pinned by drag (#469). Pointer events, not HTML5 drag and
+   * drop, as the project tabs: the Tauri window owns native drag-drop, and a
+   * row is a click target first. The drag begins only past a few pixels, so
+   * a click still selects and a right-click still opens the menu; the click
+   * a drag ends on is swallowed. The group previews the new order while it
+   * moves, and the drop writes one row (ui/pinned.ts). Only within Pinned:
+   * its rows are the only ones that drag, and the only places to land.
+   * Escape, or a cancelled pointer, puts it back.
+   */
+  const [pinPreview, setPinPreview] = useState<number[] | null>(null);
+  const pinPreviewRef = useRef<number[] | null>(null);
+  pinPreviewRef.current = pinPreview;
+  const pinDrag = useRef<{ id: number; y: number; pointer: number; active: boolean; order: number[] } | null>(null);
+  const swallowClick = useRef(false);
+  const pinnedIds = useMemo(
+    () => sections.find((g) => g.key === 'pinned')?.tasks.map((t) => t.id) ?? [],
+    [sections],
+  );
+  const pinnedIdsRef = useRef(pinnedIds);
+  pinnedIdsRef.current = pinnedIds;
+  const endPinDrag = useCallback((commit: boolean) => {
+    const d = pinDrag.current;
+    pinDrag.current = null;
+    const order = pinPreviewRef.current;
+    setPinPreview(null);
+    if (!d || !d.active) return;
+    swallowClick.current = true;
+    if (!commit || !order || order.join() === d.order.join()) return;
+    const at = order.indexOf(d.id);
+    handlers.current.onDropPin?.(d.id, order[at + 1] ?? null);
+  }, []);
+  const pinPointer = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>, task: Task) => {
+      if (e.type === 'pointerdown') {
+        // The primary button, no modifier (⌃-click is the menu), and not on
+        // a control in the row (⋯, Try Again, the rename field).
+        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        if (e.target instanceof Element && e.target.closest('button, input, textarea')) return;
+        pinDrag.current = { id: task.id, y: e.clientY, pointer: e.pointerId, active: false, order: pinnedIdsRef.current };
+        return;
+      }
+      const d = pinDrag.current;
+      if (!d || d.pointer !== e.pointerId) return;
+      if (e.type === 'pointerup' || e.type === 'pointercancel') {
+        endPinDrag(e.type === 'pointerup');
+        return;
+      }
+      // pointermove
+      if (!d.active) {
+        if (Math.abs(e.clientY - d.y) < 4) return;
+        d.active = true;
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      }
+      const group = e.currentTarget.closest('.task-group');
+      const current = pinPreviewRef.current ?? d.order;
+      const rest = current.filter((id) => id !== d.id);
+      // Before the first other row whose middle is below the pointer.
+      let at = rest.length;
+      for (let i = 0; i < rest.length; i++) {
+        const r = group?.querySelector(`[data-task-id="${rest[i]}"]`)?.getBoundingClientRect();
+        if (r && e.clientY < r.top + r.height / 2) {
+          at = i;
+          break;
+        }
+      }
+      const next = [...rest.slice(0, at), d.id, ...rest.slice(at)];
+      if (next.join() !== current.join() || pinPreviewRef.current === null) setPinPreview(next);
+    },
+    [endPinDrag],
+  );
+  // Escape puts the row back; so does the window losing focus.
+  useEffect(() => {
+    if (pinPreview === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      endPinDrag(false);
+    };
+    const onBlur = () => endPinDrag(false);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [pinPreview, endPinDrag]);
+  /** Pinned's rows in the order being previewed, or as they are. */
+  const previewPinned = (rows: Task[]): Task[] => {
+    if (pinPreview === null) return rows;
+    const byId = new Map(rows.map((t) => [t.id, t]));
+    const shown = pinPreview.flatMap((id) => byId.get(id) ?? []);
+    // A row pinned mid-drag still shows, after the previewed ones.
+    return [...shown, ...rows.filter((t) => !pinPreview.includes(t.id))];
+  };
+
+  const rowSelect = useCallback((id: number) => {
+    // The click a drag in Pinned ends on is not a selection.
+    if (swallowClick.current) {
+      swallowClick.current = false;
+      return;
+    }
+    handlers.current.onSelect(id);
+  }, []);
   const rowRename = useCallback((task: Task, title: string) => {
     setRenamingId(null);
     handlers.current.onRename?.(task, title);
@@ -512,15 +647,16 @@ export default function TaskList({
   const contextOf = (task: Task) => (task.sessionId ? contextBySession?.get(task.sessionId) : undefined);
 
   const railRow = (task: Task, group: GroupKey): RailRow => ({
-    title: rowTitle(task),
+    title: rowTitle(task, pinMarked(task, group)),
     why: rowWhy(task, previewWaiting.has(task.id), triggerWordOf(task.id)),
-    meta: rowMeta(task, group, {
+    meta: rowMeta(task, metaGroupOf(task, group), {
       selected: task.id === selectedId,
       sig: signals?.get(task.id),
       ctx: contextOf(task),
       draft: drafts.has(task.id),
       reminder: reminderIds.has(task.id),
-      gate: group === 'mine' ? mineGate(task) : null,
+      gate: gateFor(task, group),
+      pinnedState: group === 'pinned',
     }),
     age: relativeTime(task.lastActivityAt, now),
     tooltip: rowTooltip(task, contextOf(task)),
@@ -647,7 +783,15 @@ export default function TaskList({
           />
         </div>
       ) : (
-      <div className="tasklist-scroll" ref={scrollRef}>
+      <div
+        className="tasklist-scroll"
+        ref={scrollRef}
+        /* A new press anywhere ends what a drag in Pinned left to swallow
+           (#469): its click may never have come. */
+        onPointerDownCapture={() => {
+          swallowClick.current = false;
+        }}
+      >
         {/* Above Needs You (#332): what sessions propose waits on you
             before anything else can. Not tasks, so not options. */}
         <ProposedGroup
@@ -671,19 +815,30 @@ export default function TaskList({
         {sections.map((group) => (
           /* The group names its rows for assistive tech: a row carries no
              status icon (#278), so the group is what says "Needs You". */
-          <div key={group.key} className="task-group" role="group" aria-labelledby={`task-group-${group.key}`}>
+          <div
+            key={group.key}
+            className="task-group"
+            role="group"
+            aria-labelledby={`task-group-${group.key}`}
+            data-pin-drag={group.key === 'pinned' && pinPreview !== null ? 'true' : undefined}
+          >
             <div className="group-label" data-tone={group.key} id={`task-group-${group.key}`}>
               <GroupPie group={group.key} />
               <span>{GROUP_TITLE[group.key]}</span>
               <span className="group-count">{group.tasks.length}</span>
             </div>
-            {group.tasks.map((task) => {
+            {(group.key === 'pinned' ? previewPinned(group.tasks) : group.tasks).map((task) => {
               const index = ordered.indexOf(task);
+              const draggable = group.key === 'pinned' && !!onDropPin && renamingId !== task.id;
               return (
                 <TaskRow
                   key={task.id}
                   task={task}
                   group={group.key}
+                  state={group.key === 'pinned' ? (stateOf.get(task.id) ?? 'quiet') : group.key}
+                  pinMark={pinMarked(task, group.key)}
+                  pinDragging={pinPreview !== null && pinDrag.current?.id === task.id}
+                  onPinPointer={draggable ? pinPointer : undefined}
                   shortcut={index < 9 ? index + 1 : null}
                   selected={task.id === selectedId}
                   attention={attention?.get(task.id)}
@@ -696,7 +851,7 @@ export default function TaskList({
                   sig={signals?.get(task.id)}
                   draft={drafts.has(task.id)}
                   reminder={reminderIds.has(task.id)}
-                  gate={group.key === 'mine' ? mineGate(task) : null}
+                  gate={gateFor(task, group.key)}
                   previewWaiting={previewWaiting.has(task.id)}
                   triggerWord={triggerWordOf(task.id)}
                   prVersion={prVersion}
@@ -745,16 +900,39 @@ export default function TaskList({
   );
 }
 
+/**
+ * A pinned task drawn outside Pinned (#469): in Needs You or Stopped on an
+ * Error until that is resolved. Its row carries the pin, so it is clear
+ * where it goes back to.
+ */
+function pinMarked(task: Task, group: GroupKey): boolean {
+  return isPinned(task) && group !== 'pinned' && group !== 'archived';
+}
+
+/** The pin before a pinned row's title outside Pinned (#469). Named, since it says something the row does not. */
+function RowPin() {
+  return (
+    <span className="task-pin" role="img" aria-label="Pinned" title="Pinned: back in Pinned once this no longer needs you">
+      <PinIcon size={12} />
+    </span>
+  );
+}
+
 /** The row's name: an issue key leads, as its own chip, then the rest. */
-function rowTitle(task: Task): ReactNode {
+function rowTitle(task: Task, pinMark = false): ReactNode {
   const issue = parseIssueKey(task.title);
-  return issue ? (
+  return (
     <>
-      <span className="task-key">{issue.key}</span>
-      {issue.rest && <span className="task-rest">{issue.rest}</span>}
+      {pinMark && <RowPin />}
+      {issue ? (
+        <>
+          <span className="task-key">{issue.key}</span>
+          {issue.rest && <span className="task-rest">{issue.rest}</span>}
+        </>
+      ) : (
+        task.title
+      )}
     </>
-  ) : (
-    task.title
   );
 }
 
@@ -779,10 +957,15 @@ interface RowMetaFacts {
   reminder: boolean;
   /** On a My Review row (#464): what is left before the PR, or null. */
   gate?: string | null;
+  /**
+   * The row is in Pinned (#469), and `group` is its state: the row says
+   * that state in words.
+   */
+  pinnedState?: boolean;
 }
 
 /** The row's caption and marks: the list's rows and the rail's popover (#266) both draw this. */
-function rowMeta(task: Task, group: GroupKey, { selected, sig, ctx, draft, reminder, gate }: RowMetaFacts): ReactNode {
+function rowMeta(task: Task, group: GroupKey, { selected, sig, ctx, draft, reminder, gate, pinnedState }: RowMetaFacts): ReactNode {
   const pr = task.kind === 'chat' ? null : getPrStatus(task.id);
   // In Needs You for its checks, not for a prompt (taskGroups.ts): the row
   // says why, and the checks' news mark would say it twice.
@@ -805,6 +988,9 @@ function rowMeta(task: Task, group: GroupKey, { selected, sig, ctx, draft, remin
           reports, which outrank it (#236). Marks only: the
           actions are the task bar's. */}
       <span className="task-meta-tail">
+        {/* In Pinned (#469): the state its group would have said, in that
+            group's words. First: it is what the header says elsewhere. */}
+        {pinnedState && stateWord(group, gate ?? null) && <span className="task-state">{stateWord(group, gate ?? null)}</span>}
         {/* PR checks that finished since the task was last
             open: ✓ or ✗ and the word, until it is opened
             (ciNotice.ts). First in the tail: it is news, the
@@ -943,9 +1129,17 @@ function rowWhy(task: Task, previewWaiting: boolean, triggerWord: string | null)
  * marks that watch a store of their own (RemoteMark, BackgroundMark,
  * TryAgainButton) subscribe to it themselves.
  */
-interface TaskRowProps extends Omit<RowMetaFacts, 'selected'> {
+interface TaskRowProps extends Omit<RowMetaFacts, 'selected' | 'pinnedState'> {
   task: Task;
   group: GroupKey;
+  /** The group its state gives it: `group` itself, except in Pinned (#469). */
+  state: GroupKey;
+  /** A pinned task outside Pinned (#469): the pin before its title. */
+  pinMark: boolean;
+  /** Being dragged within Pinned (#469). */
+  pinDragging: boolean;
+  /** Pinned's drag (#469), for a row that can be dragged; absent, it cannot. */
+  onPinPointer?: (e: ReactPointerEvent<HTMLDivElement>, task: Task) => void;
   /** Its ⌘1–9 number, shown on hover; null past nine. */
   shortcut: number | null;
   selected: boolean;
@@ -976,6 +1170,10 @@ interface TaskRowProps extends Omit<RowMetaFacts, 'selected'> {
 const TaskRow = memo(function TaskRow({
   task,
   group,
+  state,
+  pinMark,
+  pinDragging,
+  onPinPointer,
   shortcut,
   selected,
   attention,
@@ -1008,11 +1206,16 @@ const TaskRow = memo(function TaskRow({
          so it never becomes permanent decoration. */
       data-attention={attention ?? undefined}
       data-menu-open={menuOpen}
+      data-pin-dragging={pinDragging || undefined}
       role="option"
       tabIndex={-1}
       aria-selected={selected}
       onClick={() => onSelect(task.id)}
       onContextMenu={(e) => onOpenMenu(e, task)}
+      onPointerDown={onPinPointer && ((e) => onPinPointer(e, task))}
+      onPointerMove={onPinPointer && ((e) => onPinPointer(e, task))}
+      onPointerUp={onPinPointer && ((e) => onPinPointer(e, task))}
+      onPointerCancel={onPinPointer && ((e) => onPinPointer(e, task))}
       /* Wrapped, and with the summary and context: rowTooltip. */
       title={rowTooltip(task, ctx)}
       /* The same without a pointer: a hover-only text is also
@@ -1038,13 +1241,21 @@ const TaskRow = memo(function TaskRow({
           onDone={onRenameDone}
         />
       ) : (
-      <span className="task-title">{rowTitle(task)}</span>
+      <span className="task-title">{rowTitle(task, pinMark)}</span>
       )}
       <span className="task-age">{age}</span>
       {/* Shares the age's spot and swaps in on hover: reserving
           its own width hid on every row cut titles short. */}
       {shortcut !== null && <span className="task-index kbd">⌘{shortcut}</span>}
-      {rowMeta(task, group, { selected, sig, ctx, draft, reminder, gate })}
+      {rowMeta(task, group === 'pinned' ? state : group, {
+        selected,
+        sig,
+        ctx,
+        draft,
+        reminder,
+        gate,
+        pinnedState: group === 'pinned',
+      })}
       {rowWhy(task, previewWaiting, triggerWord)}
       {/* Sends "try again" (#338): only while the session is live. */}
       {stoppedOnError(task) && <TryAgainButton task={task} />}

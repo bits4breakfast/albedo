@@ -43,7 +43,7 @@ if (typeof window.matchMedia !== 'function') {
 const base = {
   projectId: 1, repoPath: '/r/app', sessionId: null, createdBranch: false, baseBranch: 'main', ownsWorktree: true,
   kind: 'work', status: 'idle', createdAt: 1, seenAt: null, summary: null, reviewUrl: null, apiError: null,
-  apiErrorText: null, spunFromTaskId: null,
+  apiErrorText: null, spunFromTaskId: null, pinnedPosition: null,
 } as const;
 const task = (id: number, lastActivityAt: number): Task => ({
   ...base, id, title: `Task ${id}`, branch: `b${id}`, worktreePath: `/w/b${id}`, lastActivityAt,

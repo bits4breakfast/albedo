@@ -19,6 +19,7 @@ import { remoteControlItem } from './RemoteMark';
 import { remindMenuItem } from './reminders/menuItem';
 import { renameMenuItem } from './taskRename';
 import { canMarkDone, canMarkNotDone } from './taskGroups';
+import { canPin, isPinned } from './pinned';
 import { canFollowUp } from './followUp';
 import { sendToSession } from './transcript/send';
 import { normalizePath } from '../git/reconcile';
@@ -49,6 +50,13 @@ export interface TaskActions {
   delete?: (task: Task) => void;
   /** Opens "Create PR without Review…" (#464), the way past the review gate. */
   createPrUnreviewed?: (task: Task) => void;
+  /** Pin (true) or Unpin (false) the task (#469). */
+  pin?: (task: Task, pinned: boolean) => void;
+  /**
+   * Move Up (-1) or Move Down (1) in Pinned (#469): the move, or null where
+   * there is none -- the item is then left out.
+   */
+  pinMove?: (task: Task, dir: -1 | 1) => (() => void) | null;
 }
 
 /** What the items read about the task, kept current by `useTaskMenuFacts`. */
@@ -108,12 +116,43 @@ export function taskMenuItems(
   rename?: () => void,
 ): OverflowItem[] {
   const chat = task.kind === 'chat';
-  const { remind, guide, updateReview, fork, move, setDone, followUp, archive, delete: del, createPrUnreviewed } = actions;
+  const { remind, guide, updateReview, fork, move, setDone, followUp, archive, delete: del, createPrUnreviewed, pin, pinMove } =
+    actions;
+  const pinned = isPinned(task);
+  const moveUp = pinned && pinMove ? pinMove(task, -1) : null;
+  const moveDown = pinned && pinMove ? pinMove(task, 1) : null;
 
   const remote = remoteControlItem(task, facts.live, facts.remoteUrl);
   const remoteWhy = remote ? remoteBlocker(task, facts) : null;
 
   const groups: (OverflowItem | null | false | undefined)[][] = [
+    // Keep it in view (#469): first, as the one thing about the task's place
+    // in the list. Done and Archive unpin, so neither offers it.
+    [
+      pin &&
+        (pinned || canPin(task)) && {
+          id: 'pin',
+          label: pinned ? 'Unpin' : 'Pin',
+          aside: '⌥⌘P',
+          title: pinned
+            ? 'Back to the group its state puts it in'
+            : 'Keep it in Pinned, whatever its state, unless it needs you',
+          onSelect: () => pin(task, !pinned),
+        },
+      // For the keyboard, beside dragging the row (#469).
+      moveUp && {
+        id: 'pin-up',
+        label: 'Move Up',
+        title: 'One place up in Pinned',
+        onSelect: moveUp,
+      },
+      moveDown && {
+        id: 'pin-down',
+        label: 'Move Down',
+        title: 'One place down in Pinned',
+        onSelect: moveDown,
+      },
+    ],
     [
       rename && renameMenuItem(rename),
       // Set one, and see or change the ones to come (#156).

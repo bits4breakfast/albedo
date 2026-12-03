@@ -26,6 +26,7 @@ import { isTrustWaiting, onTrustWaiting } from '../capture/workspaceTrust';
 import { finishedPreviewCalls, onPreviewChange, pendingPreview, retireFinishedPreviews } from '../capture/previewGate';
 import { finishedDeletionCalls, onDeletionChange, pendingDeletion, retireFinishedDeletions } from '../capture/githubGate';
 import { noteQuestion, noteStatusChange } from './attention';
+import { canPin, isPinned, movePin, nextPinPosition, pinSequence, placePin, type PinWrites } from './pinned';
 import { keepRequestsFor } from './requestQueue';
 import { dropDraft, keepDraftsFor } from './transcript/drafts';
 import { forgetQueuedCi, keepQueuedCiFor } from './transcript/ciFailure';
@@ -127,6 +128,16 @@ export interface UseTasksResult {
   setSummary: (id: number, summary: string | null) => Promise<boolean>;
   /** The task was on screen at `at` (epoch ms); see `Task.seenAt`. */
   markSeen: (id: number, at: number) => void;
+  /** Pin (at the end of Pinned) or Unpin (#469). A live Building task only. */
+  setPinned: (id: number, pinned: boolean) => Promise<void>;
+  /**
+   * Move Up (-1) or Move Down (1) in Pinned: the move, to run, or null where
+   * there is none (the top, the bottom, not pinned). Read when asked, so a
+   * menu offers the item only when it would do something.
+   */
+  pinMove: (id: number, dir: -1 | 1) => (() => void) | null;
+  /** A pinned task dropped just before `beforeId` in Pinned (null: at its end). */
+  dropPin: (id: number, beforeId: number | null) => void;
 }
 
 function message(err: unknown): string {
@@ -216,6 +227,8 @@ export function archivedAndGone(prev: readonly Task[], next: readonly Task[]): n
 
 /** No API error: what a new prompt, Mark as Done and Archive leave (#338). */
 const NO_API_ERROR: Pick<Task, 'apiError' | 'apiErrorText'> = { apiError: null, apiErrorText: null };
+/** Archive and Mark as Done unpin (#469). */
+const UNPINNED: Pick<Task, 'pinnedPosition'> = { pinnedPosition: null };
 
 function liveSessionIds(tasks: Task[]): string[] {
   const ids = new Set<string>();
@@ -435,7 +448,7 @@ export function useTasks(): UseTasksResult {
 
   const archive = useCallback(
     async (id: number) => {
-      applyTask(id, { status: 'archived', ...NO_API_ERROR });
+      applyTask(id, { status: 'archived', ...NO_API_ERROR, ...UNPINNED });
       dropDraft(id);
       forgetQueuedCi(id);
       forgetTriggers(id);
@@ -444,7 +457,7 @@ export function useTasks(): UseTasksResult {
       // archived, and a reload shows whichever is true.
       const err = await persist(
         id,
-        { status: 'archived', ...NO_API_ERROR },
+        { status: 'archived', ...NO_API_ERROR, ...UNPINNED },
         { write: () => archiveTask(id), rollback: () => void refresh() },
       );
       if (err !== null && aliveRef.current) setLoadError(`Could not archive task: ${message(err)}`);
@@ -463,8 +476,10 @@ export function useTasks(): UseTasksResult {
       // Done clears a stopped-on-an-error mark (#338); Not Done puts back what
       // the transcript still ends on.
       const apiError = done ? NO_API_ERROR : (apiErrorRef.current.get(id) ?? NO_API_ERROR);
-      applyTask(id, { status, ...apiError });
-      const err = await persist(id, { status, ...apiError });
+      // Done unpins (#469); Not Done does not pin again.
+      const patch: Partial<Task> = done ? { status, ...apiError, ...UNPINNED } : { status, ...apiError };
+      applyTask(id, patch);
+      const err = await persist(id, patch);
       if (err !== null && aliveRef.current) setLoadError(`Could not update task: ${message(err)}`);
     },
     [applyTask, persist],
@@ -516,6 +531,54 @@ export function useTasks(): UseTasksResult {
       return err === null;
     },
     [applyTask, persist],
+  );
+
+  /*
+   * Pin and Unpin (#469): shown at once, then written. A new pin goes after
+   * every other. Only a live task of the Building list is pinned (`canPin`).
+   */
+  const setPinned = useCallback(
+    async (id: number, pinned: boolean) => {
+      const task = tasksRef.current.find((t) => t.id === id);
+      if (!task || isPinned(task) === pinned) return;
+      if (pinned && !canPin(task)) return;
+      const pinnedPosition = pinned ? nextPinPosition(tasksRef.current) : null;
+      applyTask(id, { pinnedPosition });
+      const err = await persist(id, { pinnedPosition });
+      if (err !== null && aliveRef.current) setLoadError(`Could not ${pinned ? 'pin' : 'unpin'} task: ${message(err)}`);
+    },
+    [applyTask, persist],
+  );
+
+  /** Writes new places in Pinned: one row for a move, more only when renumbering. */
+  const writePins = useCallback(
+    async (writes: PinWrites) => {
+      for (const w of writes) applyTask(w.id, { pinnedPosition: w.position });
+      const errs = await Promise.all(writes.map((w) => persist(w.id, { pinnedPosition: w.position })));
+      const err = errs.find((e) => e !== null);
+      if (err !== undefined && err !== null && aliveRef.current) setLoadError(`Could not reorder pinned tasks: ${message(err)}`);
+    },
+    [applyTask, persist],
+  );
+
+  const pinMove = useCallback(
+    (id: number, dir: -1 | 1): (() => void) | null => {
+      const task = tasksRef.current.find((t) => t.id === id);
+      if (!task || !isPinned(task)) return null;
+      const writes = movePin(pinSequence(tasksRef.current, task), id, dir);
+      return writes ? () => void writePins(writes) : null;
+    },
+    [writePins],
+  );
+
+  const dropPin = useCallback(
+    (id: number, beforeId: number | null) => {
+      const task = tasksRef.current.find((t) => t.id === id);
+      if (!task || !isPinned(task)) return;
+      const writes = placePin(pinSequence(tasksRef.current, task), id, beforeId);
+      if (writes) void writePins(writes);
+    },
+    [writePins],
   );
 
   const markSeen = useCallback(
@@ -878,6 +941,9 @@ export function useTasks(): UseTasksResult {
       rename,
       setSummary,
       markSeen,
+      setPinned,
+      pinMove,
+      dropPin,
     }),
     [
       tasks,
@@ -894,6 +960,9 @@ export function useTasks(): UseTasksResult {
       rename,
       setSummary,
       markSeen,
+      setPinned,
+      pinMove,
+      dropPin,
     ],
   );
 }

@@ -98,7 +98,7 @@ function task(over: Partial<Task> = {}): Task {
   return {
     id: 1, title: 't', projectId: null, repoPath: '/r', baseBranch: 'main', branch: 'b',
     worktreePath: '/wt/1', sessionId: 's1', ownsWorktree: true, createdBranch: true, kind: 'work', status: 'idle',
-    createdAt: 0, lastActivityAt: null, seenAt: null, summary: null, reviewUrl: null, apiError: null, apiErrorText: null, spunFromTaskId: null, ...over,
+    createdAt: 0, lastActivityAt: null, seenAt: null, summary: null, reviewUrl: null, apiError: null, apiErrorText: null, spunFromTaskId: null, pinnedPosition: null, ...over,
   };
 }
 
@@ -628,5 +628,103 @@ describe('per-task state of an archived task (#367)', () => {
       await result.current.refresh();
     });
     expect(result.current.signals.get(1)?.finishedAt).toBe(T0 - 60_000);
+  });
+});
+
+describe('pinned tasks (#469)', () => {
+  it('pins at the end of Pinned, and unpins, storing each', async () => {
+    h.rows = [task({ id: 1, pinnedPosition: 1 }), task({ id: 2, pinnedPosition: 2.5, worktreePath: '/wt/2', sessionId: 's2' }), task({ id: 3, worktreePath: '/wt/3', sessionId: 's3' })];
+    const { result } = renderHook(() => useTasks());
+    await tick();
+    await act(async () => {
+      await result.current.setPinned(3, true);
+    });
+    expect(result.current.tasks.find((t) => t.id === 3)?.pinnedPosition).toBe(3);
+    expect(h.rows.find((t) => t.id === 3)?.pinnedPosition).toBe(3);
+    await act(async () => {
+      await result.current.setPinned(1, false);
+    });
+    expect(result.current.tasks.find((t) => t.id === 1)?.pinnedPosition).toBeNull();
+    expect(h.rows.find((t) => t.id === 1)?.pinnedPosition).toBeNull();
+  });
+
+  it('writes nothing for a pin already there, or on a Done task', async () => {
+    h.rows = [task({ id: 1, pinnedPosition: 1 }), task({ id: 2, status: 'done', worktreePath: '/wt/2', sessionId: 's2' })];
+    h.messages.set('s2', [finished('s2', T0 - 60_000)]);
+    const { result } = renderHook(() => useTasks());
+    await tick();
+    vi.mocked(db.updateTask).mockClear();
+    await act(async () => {
+      await result.current.setPinned(1, true);
+      await result.current.setPinned(2, true);
+    });
+    expect(db.updateTask).not.toHaveBeenCalled();
+    expect(result.current.tasks.find((t) => t.id === 2)?.pinnedPosition).toBeNull();
+  });
+
+  it('Move Up and Move Down write the one row that moves; none past the ends', async () => {
+    h.rows = [1, 2, 3].map((id) => task({ id, pinnedPosition: id, worktreePath: `/wt/${id}`, sessionId: `s${id}` }));
+    const { result } = renderHook(() => useTasks());
+    await tick();
+    expect(result.current.pinMove(1, -1)).toBeNull();
+    expect(result.current.pinMove(3, 1)).toBeNull();
+    vi.mocked(db.updateTask).mockClear();
+    await act(async () => {
+      result.current.pinMove(3, -1)!();
+      await Promise.resolve();
+    });
+    expect(db.updateTask).toHaveBeenCalledTimes(1);
+    expect(db.updateTask).toHaveBeenCalledWith(3, { pinnedPosition: 1.5 });
+    const order = () => [...result.current.tasks].sort((a, b) => a.pinnedPosition! - b.pinnedPosition!).map((t) => t.id);
+    expect(order()).toEqual([1, 3, 2]);
+    await act(async () => {
+      result.current.pinMove(1, 1)!();
+      await Promise.resolve();
+    });
+    expect(order()).toEqual([3, 1, 2]);
+  });
+
+  it('a drop writes the row dropped, before the row it landed on or at the end', async () => {
+    h.rows = [1, 2, 3].map((id) => task({ id, pinnedPosition: id, worktreePath: `/wt/${id}`, sessionId: `s${id}` }));
+    const { result } = renderHook(() => useTasks());
+    await tick();
+    vi.mocked(db.updateTask).mockClear();
+    await act(async () => {
+      result.current.dropPin(1, null);
+      await Promise.resolve();
+    });
+    expect(db.updateTask).toHaveBeenCalledWith(1, { pinnedPosition: 4 });
+    await act(async () => {
+      result.current.dropPin(3, 2);
+      await Promise.resolve();
+    });
+    expect(db.updateTask).toHaveBeenLastCalledWith(3, { pinnedPosition: 1 });
+    expect(h.rows.map((r) => [r.id, r.pinnedPosition])).toEqual([[1, 4], [2, 2], [3, 1]]);
+  });
+
+  it('Mark as Done unpins, and Not Done does not pin again', async () => {
+    h.rows = [task({ pinnedPosition: 2 })];
+    const { result } = renderHook(() => useTasks());
+    await tick();
+    await act(async () => {
+      await result.current.setDone(1, true);
+    });
+    expect(result.current.tasks[0]).toMatchObject({ status: 'done', pinnedPosition: null });
+    expect(h.rows[0]).toMatchObject({ status: 'done', pinnedPosition: null });
+    await act(async () => {
+      await result.current.setDone(1, false);
+    });
+    expect(result.current.tasks[0]).toMatchObject({ status: 'idle', pinnedPosition: null });
+  });
+
+  it('Archive unpins', async () => {
+    h.rows = [task({ pinnedPosition: 2 })];
+    const { result } = renderHook(() => useTasks());
+    await tick();
+    await act(async () => {
+      await result.current.archive(1);
+    });
+    expect(result.current.tasks[0]).toMatchObject({ status: 'archived', pinnedPosition: null });
+    expect(db.archiveTask).toHaveBeenCalledWith(1);
   });
 });

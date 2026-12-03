@@ -189,6 +189,14 @@
   --status-done-fill: #5e6ad2;
   --status-done-edge: #5e6ad2;       /* 4.58 | 4.17 | 3.63 | 3.99 | 3.78: the fill clears on its own */
   --status-done-ink: #ffffff;        /* 4.70 */
+  /* Pinned (#469): magenta, a hue no stage uses, and told from its rail
+     neighbours by lightness, not hue alone -- Stopped on an Error above
+     (its fill 4.98 against this one) and Running below (3.54). Dark enough
+     to be its own edge: 5.48 | 4.98 | 4.34 | 4.77 | 4.51 on --panel |
+     --panel-chrome | --row-selected | --panel-hover | --panel-raised. */
+  --status-pinned-fill: #b0397f;
+  --status-pinned-edge: #b0397f;
+  --status-pinned-ink: #ffffff;      /* 5.62 */
   /* Stopped on an Error (#338): an empty ring, not a filled circle, in the
      --danger red -- next to Needs You's orange-red a red fill read as the
      same circle, so the shape carries it as the group's pie does. The fill
@@ -432,6 +440,12 @@
     --status-done-fill: #a5b4fc;
     --status-done-edge: #a5b4fc;       /* 9.24 | 8.72 | 7.12 | 8.25 | 7.76 */
     --status-done-ink: #131417;        /* 9.24 */
+    /* Pinned (#469): see light. A mid magenta, between its rail neighbours
+       in lightness -- Stopped on an Error's dark fill (4.87) above, Running
+       (2.33) below -- and its own edge: 5.15 | 4.87 | 3.97 | 4.60 | 4.33. */
+    --status-pinned-fill: #e0529f;
+    --status-pinned-edge: #e0529f;
+    --status-pinned-ink: #131417;      /* 5.15 */
     /* Stopped on an Error: the empty ring, see light. -edge 8.37 | 7.91 |
        6.46 | 7.48 | 7.03; -ink 7.91 on the fill (--panel-chrome). */
     --status-errored-fill: #191a1e;
@@ -594,6 +608,12 @@
   --status-done-fill: #a5b4fc;
   --status-done-edge: #a5b4fc;       /* 9.24 | 8.72 | 7.12 | 8.25 | 7.76 */
   --status-done-ink: #131417;        /* 9.24 */
+  /* Pinned (#469): see light. A mid magenta, between its rail neighbours
+     in lightness -- Stopped on an Error's dark fill (4.87) above, Running
+     (2.33) below -- and its own edge: 5.15 | 4.87 | 3.97 | 4.60 | 4.33. */
+  --status-pinned-fill: #e0529f;
+  --status-pinned-edge: #e0529f;
+  --status-pinned-ink: #131417;      /* 5.15 */
   /* Stopped on an Error: the empty ring, see light. -edge 8.37 | 7.91 |
      6.46 | 7.48 | 7.03; -ink 7.91 on the fill (--panel-chrome). */
   --status-errored-fill: #191a1e;

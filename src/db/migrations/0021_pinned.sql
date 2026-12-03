@@ -1,0 +1,15 @@
+-- v21: tasks.pinned_position -- a task pinned to keep it in view (#469).
+--
+-- Decided by the owner (schema.sql and migrations are a shared contract;
+-- 2026-12-03). A pinned task sits in the task list's Pinned group whatever
+-- its state, unless it needs you (Needs You, Stopped on an Error), and comes
+-- back once it no longer does.
+--
+-- pinned_position  NULL: not pinned. Otherwise its place in the Pinned
+--                  group, lowest first (ties by id). A REAL so a move writes
+--                  one row: the new place is the midpoint of its neighbours'.
+--                  A new pin goes after every other (the largest plus one).
+--                  Cleared by Mark as Done and Archive.
+--
+-- Nothing is backfilled: every existing task reads "not pinned".
+ALTER TABLE tasks ADD COLUMN pinned_position REAL;

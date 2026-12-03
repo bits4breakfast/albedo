@@ -71,7 +71,7 @@ const task: Task = {
   id: 1, title: 't', projectId: 1, repoPath: '/repo', baseBranch: 'main', branch: 'b',
   worktreePath: '/wt', sessionId: 's1', ownsWorktree: true, createdBranch: true, kind: 'work',
   status: 'idle', createdAt: 0, lastActivityAt: null, seenAt: null, summary: null,
-  reviewUrl: null, apiError: null, apiErrorText: null, spunFromTaskId: null,
+  reviewUrl: null, apiError: null, apiErrorText: null, spunFromTaskId: null, pinnedPosition: null,
 };
 
 beforeEach(() => {

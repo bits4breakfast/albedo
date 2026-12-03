@@ -1,4 +1,5 @@
 import { GROUP_HUE, GROUP_PIE, type GroupKey } from './taskGroups';
+import { PIN_PATH } from './icons';
 
 /**
  * A task group's icon (#278): a ring in the group's edge colour, with a pie
@@ -10,11 +11,30 @@ import { GROUP_HUE, GROUP_PIE, type GroupKey } from './taskGroups';
  * Decorative: the group's name is next to it, so it is hidden from
  * assistive tech.
  *
+ * Pinned (#469) is not a stage of work, so it has no pie: a push pin, in the
+ * same 12px box and the group's edge colour.
+ *
  * Inline SVG on a 12px grid: a 1.5px ring (r 5.25), a 1.5px gap, and a pie
  * of radius 3 starting at twelve o'clock, clockwise.
  */
 export default function GroupPie({ group }: { group: GroupKey }) {
   const shape = GROUP_PIE[group];
+  if (shape === 'pin') {
+    return (
+      <svg
+        className="group-pie"
+        data-hue={GROUP_HUE[group]}
+        data-pie="pin"
+        viewBox="0 0 16 16"
+        width="12"
+        height="12"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path d={PIN_PATH} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
   return (
     <svg
       className="group-pie"

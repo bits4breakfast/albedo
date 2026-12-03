@@ -57,7 +57,7 @@ const { default: TaskList } = await import('./TaskList');
 const base = {
   projectId: 1, repoPath: '/r/app', createdBranch: false, baseBranch: 'main', kind: 'work',
   status: 'idle', createdAt: 1, seenAt: 1, summary: null, reviewUrl: null, apiError: null, apiErrorText: null,
-  spunFromTaskId: null, ownsWorktree: true,
+  spunFromTaskId: null, pinnedPosition: null, ownsWorktree: true,
 } as const;
 const mk = (id: number, lastActivityAt: number): Task => ({
   ...base, id, title: `Task ${id}`, branch: `b${id}`, worktreePath: `/w/${id}`, sessionId: `s${id}`, lastActivityAt,
