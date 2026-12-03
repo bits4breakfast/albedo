@@ -666,11 +666,11 @@ describe('pinned tasks (#469)', () => {
     h.rows = [1, 2, 3].map((id) => task({ id, pinnedPosition: id, worktreePath: `/wt/${id}`, sessionId: `s${id}` }));
     const { result } = renderHook(() => useTasks());
     await tick();
-    expect(result.current.pinMove(1, -1)).toBeNull();
-    expect(result.current.pinMove(3, 1)).toBeNull();
+    expect(result.current.pinMove(1, -1, [1, 2, 3])).toBeNull();
+    expect(result.current.pinMove(3, 1, [1, 2, 3])).toBeNull();
     vi.mocked(db.updateTask).mockClear();
     await act(async () => {
-      result.current.pinMove(3, -1)!();
+      result.current.pinMove(3, -1, [1, 2, 3])!();
       await Promise.resolve();
     });
     expect(db.updateTask).toHaveBeenCalledTimes(1);
@@ -678,7 +678,7 @@ describe('pinned tasks (#469)', () => {
     const order = () => [...result.current.tasks].sort((a, b) => a.pinnedPosition! - b.pinnedPosition!).map((t) => t.id);
     expect(order()).toEqual([1, 3, 2]);
     await act(async () => {
-      result.current.pinMove(1, 1)!();
+      result.current.pinMove(1, 1, [1, 3, 2])!();
       await Promise.resolve();
     });
     expect(order()).toEqual([3, 1, 2]);
@@ -700,6 +700,41 @@ describe('pinned tasks (#469)', () => {
     });
     expect(db.updateTask).toHaveBeenLastCalledWith(3, { pinnedPosition: 1 });
     expect(h.rows.map((r) => [r.id, r.pinnedPosition])).toEqual([[1, 4], [2, 2], [3, 1]]);
+  });
+
+  it('orders tasks of different projects against each other, as the Other tab lists them', async () => {
+    h.rows = [
+      task({ id: 1, projectId: 1, pinnedPosition: 1 }),
+      task({ id: 2, projectId: 2, pinnedPosition: 2, worktreePath: '/wt/2', sessionId: 's2' }),
+      task({ id: 3, projectId: null, pinnedPosition: 3, worktreePath: '/wt/3', sessionId: 's3' }),
+    ];
+    const { result } = renderHook(() => useTasks());
+    await tick();
+    await act(async () => {
+      result.current.dropPin(3, 2);
+      await Promise.resolve();
+    });
+    expect(h.rows.find((r) => r.id === 3)?.pinnedPosition).toBe(1.5);
+    // Move Up past a row of another project, as shown.
+    await act(async () => {
+      result.current.pinMove(3, -1, [1, 3, 2])!();
+      await Promise.resolve();
+    });
+    expect(h.rows.find((r) => r.id === 3)?.pinnedPosition).toBe(0);
+  });
+
+  it('a pinned task in Needs You for now is stepped over by Move Up, and the top shown row offers none', async () => {
+    h.rows = [1, 9, 2].map((id, i) => task({ id, pinnedPosition: i + 1, worktreePath: `/wt/${id}`, sessionId: `s${id}` }));
+    const { result } = renderHook(() => useTasks());
+    await tick();
+    // Pinned shows 1, 2; 9 is in Needs You.
+    expect(result.current.pinMove(1, -1, [1, 2])).toBeNull();
+    await act(async () => {
+      result.current.pinMove(2, -1, [1, 2])!();
+      await Promise.resolve();
+    });
+    const order = [...h.rows].sort((a, b) => a.pinnedPosition! - b.pinnedPosition!).map((r) => r.id);
+    expect(order.filter((id) => id !== 9)).toEqual([2, 1]);
   });
 
   it('Mark as Done unpins, and Not Done does not pin again', async () => {

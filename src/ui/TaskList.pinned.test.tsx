@@ -165,7 +165,8 @@ describe('the Pinned group (#469)', () => {
 
 describe('dragging within Pinned (#469)', () => {
   const press = (el: HTMLElement, y: number) => fireEvent.pointerDown(el, { pointerId: 1, button: 0, clientY: y });
-  const moveTo = (el: HTMLElement, y: number) => fireEvent.pointerMove(el, { pointerId: 1, clientY: y });
+  // The primary button held, as a drag's moves have it.
+  const moveTo = (el: HTMLElement, y: number) => fireEvent.pointerMove(el, { pointerId: 1, clientY: y, buttons: 1 });
   const release = (el: HTMLElement, y: number) => fireEvent.pointerUp(el, { pointerId: 1, clientY: y });
   const pinnedOrder = (container: HTMLElement) => groups(container).find(([n]) => n === 'Pinned')?.[1];
 
@@ -203,6 +204,78 @@ describe('dragging within Pinned (#469)', () => {
     fireEvent.pointerDown(idle, { pointerId: 2, button: 0, clientY: 300 });
     fireEvent.click(idle);
     expect(onSelect).toHaveBeenCalledWith(20);
+  });
+
+  it('a press released outside the row ends it: hovering afterwards reorders nothing and commits nothing', async () => {
+    const { container, onDropPin } = await renderList();
+    const el = rowEl(container, 11);
+    press(el, 5);
+    release(document.body as HTMLElement, 5);
+    // The pointer moves over another row with no button held.
+    fireEvent.pointerMove(rowEl(container, 12), { pointerId: 1, clientY: 80, buttons: 0 });
+    expect(pinnedOrder(container)).toEqual(['11', '10', '12', '13']);
+    fireEvent.click(rowEl(container, 12));
+    expect(onDropPin).not.toHaveBeenCalled();
+  });
+
+  it('a move with the button up ends a drag whose release was missed, without dropping', async () => {
+    const { container, onDropPin, onSelect } = await renderList();
+    const el = rowEl(container, 11);
+    press(el, 5);
+    moveTo(el, 80);
+    expect(pinnedOrder(container)).toEqual(['10', '12', '11', '13']);
+    // The release never reached anything (capture lost as the row moved).
+    fireEvent.pointerMove(document.body, { pointerId: 1, clientY: 100, buttons: 0 });
+    expect(pinnedOrder(container)).toEqual(['11', '10', '12', '13']);
+    fireEvent.pointerMove(document.body, { pointerId: 1, clientY: 10, buttons: 1 });
+    release(document.body as HTMLElement, 10);
+    expect(onDropPin).not.toHaveBeenCalled();
+    expect(pinnedOrder(container)).toEqual(['11', '10', '12', '13']);
+    // A later press starts afresh and its click selects.
+    const idle = rowEl(container, 20);
+    fireEvent.pointerDown(idle, { pointerId: 2, button: 0, clientY: 300 });
+    fireEvent.click(idle);
+    expect(onSelect).toHaveBeenCalledWith(20);
+  });
+
+  it('a release anywhere drops: the row need not be under the pointer', async () => {
+    const { container, onDropPin } = await renderList();
+    const el = rowEl(container, 11);
+    press(el, 5);
+    moveTo(document.body, 80);
+    expect(pinnedOrder(container)).toEqual(['10', '12', '11', '13']);
+    release(document.body as HTMLElement, 80);
+    expect(onDropPin).toHaveBeenCalledTimes(1);
+    expect(onDropPin).toHaveBeenCalledWith(11, 13);
+    // Done: more moves do nothing.
+    moveTo(document.body, 5);
+    expect(pinnedOrder(container)).toEqual(['11', '10', '12', '13']);
+  });
+
+  it('leaves no listener behind when the list goes mid-drag', async () => {
+    const { container, onDropPin, unmount } = await renderList();
+    const removed = vi.spyOn(window, 'removeEventListener');
+    press(rowEl(container, 11), 5);
+    unmount();
+    expect(removed.mock.calls.map((c) => c[0])).toEqual(expect.arrayContaining(['pointermove', 'pointerup', 'pointercancel', 'keydown', 'blur']));
+    removed.mockRestore();
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(onDropPin).not.toHaveBeenCalled();
+  });
+
+  it('starts from no link, [role=button] or editable text in the row', async () => {
+    const { container, onDropPin } = await renderList();
+    const el = rowEl(container, 11);
+    for (const html of ['<a href="#">x</a>', '<span role="button">x</span>', '<span contenteditable="true">x</span>']) {
+      const holder = document.createElement('span');
+      holder.innerHTML = html;
+      el.appendChild(holder);
+      fireEvent.pointerDown(holder.firstElementChild!, { pointerId: 1, button: 0, clientY: 5 });
+      moveTo(el, 80);
+      release(el, 80);
+      holder.remove();
+    }
+    expect(onDropPin).not.toHaveBeenCalled();
   });
 
   it('drops at the end as null', async () => {
@@ -273,6 +346,22 @@ describe('dragging within Pinned (#469)', () => {
     press(el, 5);
     moveTo(el, 70);
     expect(pinnedOrder(container)).toEqual(['11', '10', '12', '13']);
+  });
+});
+
+describe('what Move Up / Move Down count (#469)', () => {
+  it('is the ids Pinned shows, in order, without a pinned task that is in Needs You', async () => {
+    const onPinnedOrder = vi.fn();
+    await renderList({ onPinnedOrder });
+    expect(onPinnedOrder).toHaveBeenLastCalledWith([11, 10, 12, 13]);
+  });
+
+  it('the row menu offers a move only where the visible order says so', async () => {
+    const pinMove = vi.fn((_t: Task, dir: -1 | 1) => (dir === 1 ? () => {} : null));
+    const { container } = await renderList({ actions: { archive: () => {}, pin: vi.fn(), pinMove } });
+    fireEvent.contextMenu(rowEl(container, 11));
+    expect(screen.getByRole('menuitem', { name: /^Move Down/ })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: /^Move Up/ })).toBeNull();
   });
 });
 

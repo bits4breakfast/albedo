@@ -131,11 +131,12 @@ export interface UseTasksResult {
   /** Pin (at the end of Pinned) or Unpin (#469). A live Building task only. */
   setPinned: (id: number, pinned: boolean) => Promise<void>;
   /**
-   * Move Up (-1) or Move Down (1) in Pinned: the move, to run, or null where
-   * there is none (the top, the bottom, not pinned). Read when asked, so a
-   * menu offers the item only when it would do something.
+   * Move Up (-1) or Move Down (1) in Pinned, among `visible` (the ids the
+   * Pinned group shows, in order): the move, to run, or null where nothing
+   * shown would change (the top, the bottom, not shown, not pinned). Read
+   * when asked, so a menu offers the item only when it would do something.
    */
-  pinMove: (id: number, dir: -1 | 1) => (() => void) | null;
+  pinMove: (id: number, dir: -1 | 1, visible: readonly number[]) => (() => void) | null;
   /** A pinned task dropped just before `beforeId` in Pinned (null: at its end). */
   dropPin: (id: number, beforeId: number | null) => void;
 }
@@ -562,10 +563,10 @@ export function useTasks(): UseTasksResult {
   );
 
   const pinMove = useCallback(
-    (id: number, dir: -1 | 1): (() => void) | null => {
+    (id: number, dir: -1 | 1, visible: readonly number[]): (() => void) | null => {
       const task = tasksRef.current.find((t) => t.id === id);
       if (!task || !isPinned(task)) return null;
-      const writes = movePin(pinSequence(tasksRef.current, task), id, dir);
+      const writes = movePin(pinSequence(tasksRef.current), id, dir, visible);
       return writes ? () => void writePins(writes) : null;
     },
     [writePins],
@@ -575,7 +576,7 @@ export function useTasks(): UseTasksResult {
     (id: number, beforeId: number | null) => {
       const task = tasksRef.current.find((t) => t.id === id);
       if (!task || !isPinned(task)) return;
-      const writes = placePin(pinSequence(tasksRef.current, task), id, beforeId);
+      const writes = placePin(pinSequence(tasksRef.current), id, beforeId);
       if (writes) void writePins(writes);
     },
     [writePins],

@@ -51,7 +51,7 @@ describe('pinSequence', () => {
       'id' | 'pinnedPosition' | 'projectId' | 'status' | 'reviewUrl'
     >;
 
-  it('is the live pinned tasks of the same project, in order, review tasks left out', () => {
+  it('is every live pinned task, any project, in order, review tasks left out', () => {
     const tasks = [
       t(1, { pinnedPosition: 2 }),
       t(2, { pinnedPosition: 1 }),
@@ -61,7 +61,7 @@ describe('pinSequence', () => {
       t(6, { pinnedPosition: 4, reviewUrl: 'u' }),
       t(7, { pinnedPosition: 1.5, status: 'blocked' }),
     ];
-    expect(pinSequence(tasks, { projectId: 1 }).map((x) => x.id)).toEqual([2, 7, 1]);
+    expect(pinSequence(tasks).map((x) => x.id)).toEqual([4, 2, 7, 1]);
   });
 });
 
@@ -115,19 +115,39 @@ describe('placePin', () => {
 
 describe('movePin', () => {
   const s = seq([1, 1], [2, 2], [3, 3]);
+  const all = [1, 2, 3];
 
   it('moves one place up or down, writing one row', () => {
-    expect(after(s, movePin(s, 2, -1))).toEqual([2, 1, 3]);
-    expect(movePin(s, 2, -1)).toHaveLength(1);
-    expect(after(s, movePin(s, 2, 1))).toEqual([1, 3, 2]);
-    expect(after(s, movePin(s, 1, 1))).toEqual([2, 1, 3]);
-    expect(after(s, movePin(s, 3, -1))).toEqual([1, 3, 2]);
+    expect(after(s, movePin(s, 2, -1, all))).toEqual([2, 1, 3]);
+    expect(movePin(s, 2, -1, all)).toHaveLength(1);
+    expect(after(s, movePin(s, 2, 1, all))).toEqual([1, 3, 2]);
+    expect(after(s, movePin(s, 1, 1, all))).toEqual([2, 1, 3]);
+    expect(after(s, movePin(s, 3, -1, all))).toEqual([1, 3, 2]);
   });
 
-  it('has no move past either end', () => {
-    expect(movePin(s, 1, -1)).toBeNull();
-    expect(movePin(s, 3, 1)).toBeNull();
-    expect(movePin(seq([5, 1]), 5, 1)).toBeNull();
-    expect(movePin(s, 9, 1)).toBeNull();
+  it('has no move past either end, or for a task not shown', () => {
+    expect(movePin(s, 1, -1, all)).toBeNull();
+    expect(movePin(s, 3, 1, all)).toBeNull();
+    expect(movePin(seq([5, 1]), 5, 1, [5])).toBeNull();
+    expect(movePin(s, 9, 1, all)).toBeNull();
+    expect(movePin(s, 2, 1, [1, 3])).toBeNull();
+  });
+
+  it('steps over a pinned task shown elsewhere for now (Needs You), past the neighbour shown', () => {
+    // A, H, B with H in Needs You: Pinned shows A, B.
+    const abh = seq([1, 1], [9, 2], [2, 3]);
+    const shown = [1, 2];
+    expect(after(abh, movePin(abh, 2, -1, shown))).toEqual([2, 1, 9]);
+    expect(after(abh, movePin(abh, 1, 1, shown))).toEqual([9, 2, 1]);
+    // The top shown row has no Move Up, though H sits above it in the order.
+    expect(movePin(seq([9, 1], [1, 2], [2, 3]), 1, -1, shown)).toBeNull();
+    expect(movePin(seq([1, 1], [2, 2], [9, 3]), 2, 1, shown)).toBeNull();
+  });
+
+  it('orders tasks of different projects against each other (the Other tab)', () => {
+    // Positions are one order: a list of mixed projects moves through all of it.
+    const mixed = seq([1, 1], [2, 2], [3, 3]);
+    expect(after(mixed, movePin(mixed, 3, -1, [1, 3]))).toEqual([3, 1, 2]);
+    expect(after(mixed, placePin(mixed, 3, 2))).toEqual([1, 3, 2]);
   });
 });

@@ -8,10 +8,12 @@
  * new neighbours. Only when two neighbours are too close to split does a move
  * renumber the group (1, 2, 3, …), which writes the rows that changed.
  *
- * The sequence a move is measured against is every live pinned task in the
- * same list as the one moving: its project, not a review task (those live in
- * Reviewing, which has no Pinned group). A pinned task that is in Needs You
- * for now keeps its place there and comes back to it.
+ * Positions are one order across every live pinned task, whatever its
+ * project: a list showing tasks of several projects (the Other tab) orders
+ * them against each other, and a list of one project orders a subset of that
+ * order. A move is decided by the rows Pinned shows -- its neighbours there
+ * -- so a pinned task in Needs You for now is stepped over, keeps its place,
+ * and comes back to it.
  */
 
 import type { Task } from '../types';
@@ -44,17 +46,9 @@ export function nextPinPosition(tasks: readonly Pick<Task, 'pinnedPosition'>[]):
   return Math.floor(max) + 1;
 }
 
-/**
- * The pinned tasks `task` is ordered among, in order: live, pinned, in its
- * project and not review tasks. `task` itself is in it when it is pinned.
- */
-export function pinSequence<T extends Pick<Task, 'id' | 'pinnedPosition' | 'projectId' | 'status' | 'reviewUrl'>>(
-  tasks: readonly T[],
-  task: Pick<Task, 'projectId'>,
-): T[] {
-  return tasks
-    .filter((t) => isPinned(t) && t.status !== 'archived' && !t.reviewUrl && t.projectId === task.projectId)
-    .sort(comparePinned);
+/** Every live pinned task of the Building list, in order: the one order positions are written in. */
+export function pinSequence<T extends Pick<Task, 'id' | 'pinnedPosition' | 'status' | 'reviewUrl'>>(tasks: readonly T[]): T[] {
+  return tasks.filter((t) => isPinned(t) && t.status !== 'archived' && !t.reviewUrl).sort(comparePinned);
 }
 
 /** The rows a move writes: each task's new position. */
@@ -88,17 +82,23 @@ export function placePin(seq: readonly Pinnable[], id: number, beforeId: number 
 }
 
 /**
- * Move Up (-1) or Move Down (1): one place in `seq`. Null at the end it would
- * move past, which is when the menu leaves the item out.
+ * Move Up (-1) or Move Down (1): one place among `visible`, the ids Pinned
+ * shows in order -- past the neighbour shown above or below it, whatever is
+ * hidden between. Null where nothing shown would change: at that end, or
+ * when the task is not shown in Pinned. That is when the menu leaves it out.
  */
-export function movePin(seq: readonly Pinnable[], id: number, dir: -1 | 1): PinWrites | null {
-  const i = seq.findIndex((t) => t.id === id);
+export function movePin(seq: readonly Pinnable[], id: number, dir: -1 | 1, visible: readonly number[]): PinWrites | null {
+  const shown = visible.filter((v) => seq.some((t) => t.id === v));
+  const i = shown.indexOf(id);
   if (i === -1) return null;
   if (dir === -1) {
-    const above = seq[i - 1];
-    return above ? placePin(seq, id, above.id) : null;
+    const above = shown[i - 1];
+    return above === undefined ? null : placePin(seq, id, above);
   }
-  const below = seq[i + 1];
-  if (!below) return null;
-  return placePin(seq, id, seq[i + 2]?.id ?? null);
+  const below = shown[i + 1];
+  if (below === undefined) return null;
+  // Just after it: before whatever follows it in the whole order.
+  const rest = seq.filter((t) => t.id !== id);
+  const after = rest[rest.findIndex((t) => t.id === below) + 1];
+  return placePin(seq, id, after?.id ?? null);
 }

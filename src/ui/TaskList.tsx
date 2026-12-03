@@ -95,6 +95,11 @@ export interface TaskListProps {
    */
   onDropPin?: (id: number, beforeId: number | null) => void;
   /**
+   * The ids Pinned shows, in order, whenever they change (#469): what Move
+   * Up / Move Down count, in both ⋯ menus.
+   */
+  onPinnedOrder?: (ids: readonly number[]) => void;
+  /**
    * Saves a new title (already cleaned, and different). Offered in the row
    * menu as "Rename Task…", which edits the title in place on the row.
    */
@@ -214,6 +219,7 @@ export default function TaskList({
   onNew,
   actions,
   onDropPin,
+  onPinnedOrder,
   onRename,
   onSummary,
   onRenameClosed,
@@ -536,12 +542,22 @@ export default function TaskList({
    * a drag ends on is swallowed. The group previews the new order while it
    * moves, and the drop writes one row (ui/pinned.ts). Only within Pinned:
    * its rows are the only ones that drag, and the only places to land.
-   * Escape, or a cancelled pointer, puts it back.
+   * Escape, a cancelled pointer, or a lost release puts it back.
    */
   const [pinPreview, setPinPreview] = useState<number[] | null>(null);
   const pinPreviewRef = useRef<number[] | null>(null);
   pinPreviewRef.current = pinPreview;
-  const pinDrag = useRef<{ id: number; y: number; pointer: number; active: boolean; order: number[] } | null>(null);
+  const pinDrag = useRef<{
+    id: number;
+    y: number;
+    pointer: number;
+    active: boolean;
+    order: number[];
+    /** Pinned's group element, where the rows to land between are. */
+    group: Element | null;
+    /** Removes the window listeners this drag added. */
+    detach: () => void;
+  } | null>(null);
   const swallowClick = useRef(false);
   const pinnedIds = useMemo(
     () => sections.find((g) => g.key === 'pinned')?.tasks.map((t) => t.id) ?? [],
@@ -552,6 +568,7 @@ export default function TaskList({
   const endPinDrag = useCallback((commit: boolean) => {
     const d = pinDrag.current;
     pinDrag.current = null;
+    d?.detach();
     const order = pinPreviewRef.current;
     setPinPreview(null);
     if (!d || !d.active) return;
@@ -560,62 +577,100 @@ export default function TaskList({
     const at = order.indexOf(d.id);
     handlers.current.onDropPin?.(d.id, order[at + 1] ?? null);
   }, []);
-  const pinPointer = useCallback(
+  /*
+   * Everything after the press is heard on the window, not on the row: the
+   * row moves in the DOM as the preview reorders it (WebKit then drops a
+   * pointer capture), and a release outside it must still end the drag. A
+   * move with the primary button up ends it too, without dropping: the
+   * release was missed, and hovering must never reorder. Escape and the
+   * window losing focus put it back, pressed or already moving.
+   */
+  const pinDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>, task: Task) => {
-      if (e.type === 'pointerdown') {
-        // The primary button, no modifier (⌃-click is the menu), and not on
-        // a control in the row (⋯, Try Again, the rename field).
-        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-        if (e.target instanceof Element && e.target.closest('button, input, textarea')) return;
-        pinDrag.current = { id: task.id, y: e.clientY, pointer: e.pointerId, active: false, order: pinnedIdsRef.current };
+      endPinDrag(false);
+      // The primary button, no modifier (⌃-click is the menu), and not on a
+      // control in the row (⋯, Try Again, a link, the rename field).
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      if (
+        e.target instanceof Element &&
+        e.target.closest('button, a, input, textarea, select, [role="button"], [contenteditable="true"]')
+      ) {
         return;
       }
-      const d = pinDrag.current;
-      if (!d || d.pointer !== e.pointerId) return;
-      if (e.type === 'pointerup' || e.type === 'pointercancel') {
-        endPinDrag(e.type === 'pointerup');
-        return;
-      }
-      // pointermove
-      if (!d.active) {
-        if (Math.abs(e.clientY - d.y) < 4) return;
-        d.active = true;
-        e.currentTarget.setPointerCapture?.(e.pointerId);
-      }
-      const group = e.currentTarget.closest('.task-group');
-      const current = pinPreviewRef.current ?? d.order;
-      const rest = current.filter((id) => id !== d.id);
-      // Before the first other row whose middle is below the pointer.
-      let at = rest.length;
-      for (let i = 0; i < rest.length; i++) {
-        const r = group?.querySelector(`[data-task-id="${rest[i]}"]`)?.getBoundingClientRect();
-        if (r && e.clientY < r.top + r.height / 2) {
-          at = i;
-          break;
+      const pointer = e.pointerId;
+      const onMove = (ev: PointerEvent) => {
+        const d = pinDrag.current;
+        if (!d || ev.pointerId !== pointer) return;
+        if ((ev.buttons & 1) === 0) {
+          endPinDrag(false);
+          return;
         }
-      }
-      const next = [...rest.slice(0, at), d.id, ...rest.slice(at)];
-      if (next.join() !== current.join() || pinPreviewRef.current === null) setPinPreview(next);
+        if (!d.active) {
+          if (Math.abs(ev.clientY - d.y) < 4) return;
+          d.active = true;
+        }
+        const current = pinPreviewRef.current ?? d.order;
+        const rest = current.filter((id) => id !== d.id);
+        // Before the first other row whose middle is below the pointer.
+        let at = rest.length;
+        for (let i = 0; i < rest.length; i++) {
+          const r = d.group?.querySelector(`[data-task-id="${rest[i]}"]`)?.getBoundingClientRect();
+          if (r && ev.clientY < r.top + r.height / 2) {
+            at = i;
+            break;
+          }
+        }
+        const next = [...rest.slice(0, at), d.id, ...rest.slice(at)];
+        if (next.join() !== current.join() || pinPreviewRef.current === null) setPinPreview(next);
+      };
+      const onUp = (ev: PointerEvent) => {
+        if (ev.pointerId === pointer) endPinDrag(true);
+      };
+      const onCancel = (ev: PointerEvent) => {
+        if (ev.pointerId === pointer) endPinDrag(false);
+      };
+      const onKey = (ev: KeyboardEvent) => {
+        if (ev.key !== 'Escape' || ev.isComposing) return;
+        // Only a drag under way takes the key; a press not yet moved lets it by.
+        if (pinDrag.current?.active) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+        endPinDrag(false);
+      };
+      const onBlur = () => endPinDrag(false);
+      window.addEventListener('pointermove', onMove, true);
+      window.addEventListener('pointerup', onUp, true);
+      window.addEventListener('pointercancel', onCancel, true);
+      window.addEventListener('keydown', onKey, true);
+      window.addEventListener('blur', onBlur);
+      pinDrag.current = {
+        id: task.id,
+        y: e.clientY,
+        pointer,
+        active: false,
+        order: pinnedIdsRef.current,
+        group: e.currentTarget.closest('.task-group'),
+        detach: () => {
+          window.removeEventListener('pointermove', onMove, true);
+          window.removeEventListener('pointerup', onUp, true);
+          window.removeEventListener('pointercancel', onCancel, true);
+          window.removeEventListener('keydown', onKey, true);
+          window.removeEventListener('blur', onBlur);
+        },
+      };
     },
     [endPinDrag],
   );
-  // Escape puts the row back; so does the window losing focus.
+  // Gone with the list: a drag under way leaves no listener behind.
+  useEffect(() => () => pinDrag.current?.detach(), []);
+  /*
+   * What Pinned shows, in order, for Move Up / Move Down (#469): App counts
+   * the moves the row's ⋯ and the task bar's offer against this.
+   */
   useEffect(() => {
-    if (pinPreview === null) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing) return;
-      e.preventDefault();
-      e.stopPropagation();
-      endPinDrag(false);
-    };
-    const onBlur = () => endPinDrag(false);
-    window.addEventListener('keydown', onKey, true);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, [pinPreview, endPinDrag]);
+    onPinnedOrder?.(pinnedIds);
+  }, [onPinnedOrder, pinnedIds]);
   /** Pinned's rows in the order being previewed, or as they are. */
   const previewPinned = (rows: Task[]): Task[] => {
     if (pinPreview === null) return rows;
@@ -838,7 +893,7 @@ export default function TaskList({
                   state={group.key === 'pinned' ? (stateOf.get(task.id) ?? 'quiet') : group.key}
                   pinMark={pinMarked(task, group.key)}
                   pinDragging={pinPreview !== null && pinDrag.current?.id === task.id}
-                  onPinPointer={draggable ? pinPointer : undefined}
+                  onPinDown={draggable ? pinDown : undefined}
                   shortcut={index < 9 ? index + 1 : null}
                   selected={task.id === selectedId}
                   attention={attention?.get(task.id)}
@@ -1138,8 +1193,8 @@ interface TaskRowProps extends Omit<RowMetaFacts, 'selected' | 'pinnedState'> {
   pinMark: boolean;
   /** Being dragged within Pinned (#469). */
   pinDragging: boolean;
-  /** Pinned's drag (#469), for a row that can be dragged; absent, it cannot. */
-  onPinPointer?: (e: ReactPointerEvent<HTMLDivElement>, task: Task) => void;
+  /** Starts Pinned's drag (#469), for a row that can be dragged; absent, it cannot. */
+  onPinDown?: (e: ReactPointerEvent<HTMLDivElement>, task: Task) => void;
   /** Its ⌘1–9 number, shown on hover; null past nine. */
   shortcut: number | null;
   selected: boolean;
@@ -1173,7 +1228,7 @@ const TaskRow = memo(function TaskRow({
   state,
   pinMark,
   pinDragging,
-  onPinPointer,
+  onPinDown,
   shortcut,
   selected,
   attention,
@@ -1212,10 +1267,7 @@ const TaskRow = memo(function TaskRow({
       aria-selected={selected}
       onClick={() => onSelect(task.id)}
       onContextMenu={(e) => onOpenMenu(e, task)}
-      onPointerDown={onPinPointer && ((e) => onPinPointer(e, task))}
-      onPointerMove={onPinPointer && ((e) => onPinPointer(e, task))}
-      onPointerUp={onPinPointer && ((e) => onPinPointer(e, task))}
-      onPointerCancel={onPinPointer && ((e) => onPinPointer(e, task))}
+      onPointerDown={onPinDown && ((e) => onPinDown(e, task))}
       /* Wrapped, and with the summary and context: rowTooltip. */
       title={rowTooltip(task, ctx)}
       /* The same without a pointer: a hover-only text is also
