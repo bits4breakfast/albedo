@@ -182,6 +182,15 @@ export function getPrStatus(taskId: number): PrStatus | null | undefined {
   return cache.get(taskId)?.pr;
 }
 
+/**
+ * When the cached answer was asked of GitHub, or undefined when there is none
+ * or the last ask failed (the answer kept is then older than any time here).
+ */
+export function prAnsweredAt(taskId: number): number | undefined {
+  const e = cache.get(taskId);
+  return e && !e.failed ? e.askedAt : undefined;
+}
+
 export function subscribePrStatus(cb: () => void): () => void {
   listeners.add(cb);
   return () => {
