@@ -395,8 +395,9 @@ export async function setTaskSummary(id: number, summary: string | null): Promis
  *
  * ### Its reminders go too
  *
- * Those set on it and those whose card it shows (#470, the owner's decision).
- * Archiving keeps them; only a delete removes them.
+ * Those set on it are deleted (#470, the owner's decision). Another task's
+ * reminder whose card it showed is kept, without that card
+ * (see deleteRemindersOfTask). Archiving keeps them all.
  *
  * ### Order matters
  *

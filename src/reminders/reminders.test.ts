@@ -245,6 +245,25 @@ describe('where the card goes', () => {
     expect((await getReminder(r.id))!.cardTaskId).toBe(seen[0]);
   });
 
+  it("a deleted task that showed another task's card: the card comes back on the next check (#470)", async () => {
+    const y = await task();
+    const x = await task({ title: 'x' });
+    const r = await createReminder({ taskId: y.id, text: 'check', dueAt: T0, createdBy: 'user' });
+    const d = deps({ getTask: async (id) => (id === y.id ? null : getTask(id)) });
+    // y looks gone for this check, so the card goes to a replacement: x stands in for it.
+    d.openReplacement = async () => x;
+    await checkReminders(T0, d, () => {});
+    expect((await getReminder(r.id))!.cardTaskId).toBe(x.id);
+
+    await deleteTask(x.id);
+    expect(await getReminder(r.id)).toMatchObject({ state: 'fired', cardTaskId: null });
+
+    const seen: number[] = [];
+    expect(await checkReminders(T0 + 60_000, deps(), (_r, to) => seen.push(to.id))).toBe(1);
+    expect(seen).toEqual([y.id]);
+    expect((await getReminder(r.id))!.cardTaskId).toBe(y.id);
+  });
+
   it('a deleted task: its reminders are deleted with it, and nothing fires (#470)', async () => {
     const t = await task();
     const r = await createReminder({ taskId: t.id, text: 'check', dueAt: T0, createdBy: 'user' });

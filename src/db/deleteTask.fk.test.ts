@@ -16,7 +16,7 @@ const harness = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock('@tauri-apps/plugin-sql', () => ({ default: { load: async () => harness.db } }));
 
 import { archiveTask, createTask, deleteTask, getTask, resetDb, TASK_REFERENCES } from './index';
-import { insertReminder, setCardTask } from './reminders';
+import { getReminder, insertReminder, setCardTask } from './reminders';
 
 let db: TestDb;
 /** Placeholders differ per row, so unique indexes never collide. */
@@ -26,6 +26,12 @@ beforeEach(() => {
   db = createTestDb();
   harness.db = db;
 });
+
+const record = {
+  projectId: null, text: 'check the import', dueAt: 1, createdBy: 'user' as const,
+  sessionId: null, transcriptPath: null, repoPath: '/repo', worktreePath: '/wt', branch: 'b',
+  headSha: null, brief: null,
+};
 
 async function newTask(title = 't'): Promise<number> {
   const t = await createTask({
@@ -128,25 +134,29 @@ describe('deleteTask with foreign keys enforced', () => {
     }
   });
 
-  it('deletes a task with a reminder set on it, and one whose card it shows (#470)', async () => {
+  it('deletes a task with a reminder set on it, and the reminder goes with it (#470)', async () => {
     const id = await newTask('with-reminder');
-    const origin = await newTask('origin');
-    const record = {
-      projectId: null, text: 'check the import', dueAt: 1, createdBy: 'user' as const,
-      sessionId: null, transcriptPath: null, repoPath: '/repo', worktreePath: '/wt', branch: 'b',
-      headSha: null, brief: null,
-    };
+    const other = await newTask('other');
     const own = await insertReminder({ ...record, taskId: id });
-    const shown = await insertReminder({ ...record, taskId: origin });
-    await setCardTask(shown.id, id);
-    const untouched = await insertReminder({ ...record, taskId: origin });
+    const untouched = await insertReminder({ ...record, taskId: other });
 
     await deleteTask(id);
 
     expect(await getTask(id)).toBeNull();
-    const left = (db.raw.prepare('SELECT id FROM reminders ORDER BY id').all() as { id: number }[]).map((r) => r.id);
-    expect(left).toEqual([untouched.id]);
-    expect(left).not.toContain(own.id);
+    expect(await getReminder(own.id)).toBeNull();
+    expect(await getReminder(untouched.id)).toMatchObject({ taskId: other, cardTaskId: null });
+  });
+
+  it("keeps another task's reminder whose card it showed, without the card", async () => {
+    const x = await newTask('x');
+    const y = await newTask('y');
+    const r = await insertReminder({ ...record, taskId: y });
+    await setCardTask(r.id, x); // delivered into x
+
+    await deleteTask(x);
+
+    expect(await getTask(x)).toBeNull();
+    expect(await getReminder(r.id)).toMatchObject({ taskId: y, cardTaskId: null });
   });
 
   it('archiving keeps the task row and its reminders', async () => {
