@@ -75,6 +75,7 @@ function Shell({ active = true }: { active?: boolean }) {
     setTaskListCollapsed: () => {},
     editorShowing: false,
     setRenaming: () => {},
+    togglePin: () => {},
   });
   return (
     <>

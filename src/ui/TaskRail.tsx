@@ -14,6 +14,8 @@ import './taskrail.css';
  * whose groups share a colour; their popover lists the tasks under the two
  * groups' names.
  *
+ * Pinned (#469) has a circle of its own, in its place in the list's order.
+ *
  * Proposed tasks (#332) have a dashed circle of their own above the rest,
  * counting what waits on approval; it has no popover, and a click expands
  * the list, where their rows and buttons are.
@@ -37,6 +39,7 @@ export interface RailCircle {
 export const RAIL_CIRCLES: readonly RailCircle[] = [
   { key: 'blocked', title: GROUP_TITLE.blocked, hue: GROUP_HUE.blocked, groups: ['blocked'] },
   { key: 'errored', title: GROUP_TITLE.errored, hue: GROUP_HUE.errored, groups: ['errored'] },
+  { key: 'pinned', title: GROUP_TITLE.pinned, hue: GROUP_HUE.pinned, groups: ['pinned'] },
   { key: 'active', title: GROUP_TITLE.active, hue: GROUP_HUE.active, groups: ['active'] },
   { key: 'yours', title: 'Your Review', hue: GROUP_HUE.review, groups: ['review', 'mine'] },
   { key: 'team', title: 'Team Review', hue: GROUP_HUE.team, groups: ['team', 'awaiting'] },

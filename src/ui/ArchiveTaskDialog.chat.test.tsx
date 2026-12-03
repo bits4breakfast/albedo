@@ -35,7 +35,7 @@ const chat: Task = {
   reviewUrl: null,
   apiError: null,
   apiErrorText: null,
-  spunFromTaskId: null,
+  spunFromTaskId: null, pinnedPosition: null,
 };
 
 describe('ArchiveTaskDialog on a chat', () => {

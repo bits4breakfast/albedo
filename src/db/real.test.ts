@@ -98,6 +98,7 @@ describe('the harness itself', () => {
     expect(taskCols).toContain('summary');
     expect(taskCols).toContain('api_error');
     expect(taskCols).toContain('api_error_text');
+    expect(taskCols).toContain('pinned_position');
   });
 
   it('rewrites $n placeholders positionally, including reuse and reordering', () => {
@@ -1695,6 +1696,56 @@ describe('tasks.spun_from_task_id (v17, #332)', () => {
     raw.exec((all[v17] as { sql: string }).sql);
     const row = raw.prepare(`SELECT spun_from_task_id FROM tasks WHERE title = 'old'`).get();
     expect(row).toEqual({ spun_from_task_id: null });
+    raw.close();
+  });
+});
+
+describe('tasks.pinned_position (v21, #469)', () => {
+  const work = {
+    title: 'Retry queue', projectId: null, repoPath: '/repo', baseBranch: 'main', branch: 'retry',
+    worktreePath: '/wt/retry', ownsWorktree: true, createdBranch: true, kind: 'work' as const,
+  };
+
+  it('is null on a new task, and a pin, a move and an unpin are written and read back by every reader', async () => {
+    const t = await createTask(work);
+    expect(t.pinnedPosition).toBeNull();
+    expect((await getTask(t.id))?.pinnedPosition).toBeNull();
+    await updateTask(t.id, { pinnedPosition: 3 });
+    expect((await getTask(t.id))?.pinnedPosition).toBe(3);
+    // A fraction survives the round trip: a move writes the midpoint.
+    await updateTask(t.id, { pinnedPosition: 1.5 });
+    expect((await listTasks()).find((x) => x.id === t.id)?.pinnedPosition).toBe(1.5);
+    await updateTask(t.id, { pinnedPosition: null });
+    expect((await getTask(t.id))?.pinnedPosition).toBeNull();
+  });
+
+  it('is cleared by Archive', async () => {
+    const t = await createTask(work);
+    await updateTask(t.id, { pinnedPosition: 2 });
+    await archiveTask(t.id);
+    expect((await getTask(t.id))?.pinnedPosition).toBeNull();
+  });
+
+  it('leaves every existing row not pinned', () => {
+    const raw = new BetterSqlite3(':memory:');
+    raw.exec(schemaSql);
+    const all = migrationsInOrder();
+    const v21 = all.findIndex((m) => m.name.endsWith('0021_pinned.sql'));
+    expect(v21).toBeGreaterThan(-1);
+    for (const m of all.slice(0, v21)) raw.exec(m.sql);
+    raw
+      .prepare(
+        `INSERT INTO tasks (title, repo_path, base_branch, branch, worktree_path, owns_worktree, status, created_at)
+         VALUES ('old', '/repo', 'main', 'fix', '/wt/old', 1, 'idle', 0)`,
+      )
+      .run();
+    raw.exec((all[v21] as { sql: string }).sql);
+    const row = raw.prepare(`SELECT pinned_position FROM tasks WHERE title = 'old'`).get();
+    expect(row).toEqual({ pinned_position: null });
+    const col = (raw.prepare('PRAGMA table_info(tasks)').all() as { name: string; type: string }[]).find(
+      (c) => c.name === 'pinned_position',
+    );
+    expect(col?.type).toBe('REAL');
     raw.close();
   });
 });

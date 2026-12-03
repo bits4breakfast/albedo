@@ -90,6 +90,7 @@
 .group-pie { display: block; flex: 0 0 auto; color: var(--status-idle-edge); }
 .group-pie[data-hue='blocked'] { color: var(--status-blocked-edge); }
 .group-pie[data-hue='errored'] { color: var(--status-errored-edge); }
+.group-pie[data-hue='pinned'] { color: var(--status-pinned-edge); }
 .group-pie[data-hue='running'] { color: var(--status-running-edge); }
 .group-pie[data-hue='review'] { color: var(--status-review-edge); }
 .group-pie[data-hue='team'] { color: var(--status-team-edge); }
@@ -345,6 +346,28 @@
   grid-row: 2;
   justify-self: end;
 }
+
+/* A Pinned row's state in words (#469): "Running", "Ready to Review",
+   "Approved". State, as the wake time is: --text, measured as
+   .task-background[data-wake] above on every ground a Pinned row has
+   (never --row-blocked: a blocked task is in Needs You). */
+.task-state { color: var(--text); white-space: nowrap; }
+/* A pinned task in Needs You or Stopped on an Error (#469): the pin before
+   its title says it goes back to Pinned once resolved. --muted, as the
+   chat glyph: cleared on --panel-raised and on the blocked tints. */
+.task-pin {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-right: 4px;
+  color: var(--muted);
+}
+
+/* Reordering Pinned by drag (#469): the rows take their new order as the
+   pointer moves, and the one being dragged is lifted on --panel-raised, the
+   ground every text tier is cleared against. Not over the selection's ring:
+   a selected row dragged keeps its own ground. */
+.task-row[data-pin-dragging='true']:not([data-selected='true']) { background: var(--panel-raised); }
+.task-group[data-pin-drag='true'] .task-row { cursor: grabbing; }
 
 /* Agents still working under the task: a count, quiet like the age. */
 .task-agents { color: var(--muted); font-variant-numeric: tabular-nums; }

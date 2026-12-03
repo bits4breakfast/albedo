@@ -46,6 +46,7 @@ import { modalOpen } from './ui/focusAreas';
 import { remoteControlItem, useRemotePending } from './ui/RemoteMark';
 import type { TaskActions } from './ui/taskMenuItems';
 import { useTaskMenuFacts } from './ui/useTaskMenuFacts';
+import { isPinned } from './ui/pinned';
 import ModelPicker from './ui/ModelPicker';
 import { renameTaskAndSession } from './ui/taskRename';
 import ShellTerminal from './ui/ShellTerminal';
@@ -124,6 +125,9 @@ export default function App() {
     rename,
     setSummary,
     markSeen,
+    setPinned,
+    pinMove,
+    dropPin,
   } = useTasks();
 
   /** Tasks whose terminal has been brought up. Kept alive until the task goes. */
@@ -799,6 +803,7 @@ export default function App() {
     setTaskListCollapsed,
     editorShowing,
     setRenaming,
+    togglePin: (task) => void setPinned(task.id, !isPinned(task)),
   });
 
   // --- render --------------------------------------------------------------
@@ -885,6 +890,17 @@ export default function App() {
   // confirmation is open. From either ⋯ menu, for the task the menu is about.
   const [unreviewedPr, setUnreviewedPr] = useState<Task | null>(null);
 
+  /*
+   * The ids the task list's Pinned group shows, in order (#469): what Move Up
+   * and Move Down count, from the row's ⋯ and the task bar's alike, so both
+   * offer the same moves and step over a pinned task that is in Needs You.
+   */
+  const [pinnedOrder, setPinnedOrder] = useState<readonly number[]>([]);
+  const notePinnedOrder = useCallback(
+    (ids: readonly number[]) => setPinnedOrder((was) => (was.join() === ids.join() ? was : ids)),
+    [],
+  );
+
   const taskActions = useMemo<TaskActions>(
     () => ({
       remind: (task) => setRemindFor(task),
@@ -912,8 +928,11 @@ export default function App() {
         select(task.id);
         setUnreviewedPr(task);
       },
+      // Pinned (#469): where the task sits in the list, nothing about it.
+      pin: (task, pinned) => void setPinned(task.id, pinned),
+      pinMove: (task, dir) => pinMove(task.id, dir, pinnedOrder),
     }),
-    [select, setMoveTarget, setDone, openFollowUp, openFork, setEndIntent, setArchiveTarget],
+    [select, setMoveTarget, setDone, openFollowUp, openFork, setEndIntent, setArchiveTarget, setPinned, pinMove, pinnedOrder],
   );
 
   return (
@@ -996,6 +1015,8 @@ export default function App() {
             onSelect={select}
             onNew={() => setNewTaskOpen(true)}
             actions={taskActions}
+            onDropPin={dropPin}
+            onPinnedOrder={notePinnedOrder}
             onRename={saveTitle}
             onSummary={saveSummary}
             onRenameClosed={() => {

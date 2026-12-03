@@ -119,6 +119,7 @@ interface TaskRow {
   api_error?: string | null;
   api_error_text?: string | null;
   spun_from_task_id?: number | null;
+  pinned_position?: number | null;
 }
 
 interface MessageRow {
@@ -157,10 +158,11 @@ const TASK_COLUMN: Readonly<Record<keyof Task, string>> = {
   apiError: 'api_error',
   apiErrorText: 'api_error_text',
   spunFromTaskId: 'spun_from_task_id',
+  pinnedPosition: 'pinned_position',
 };
 
 const TASK_SELECT =
-  'id, title, project_id, repo_path, base_branch, branch, worktree_path, session_id, owns_worktree, created_branch, kind, status, created_at, last_activity_at, seen_at, summary, review_url, api_error, api_error_text, spun_from_task_id';
+  'id, title, project_id, repo_path, base_branch, branch, worktree_path, session_id, owns_worktree, created_branch, kind, status, created_at, last_activity_at, seen_at, summary, review_url, api_error, api_error_text, spun_from_task_id, pinned_position';
 const MESSAGE_SELECT = 'id, task_id, session_id, seq, role, tool_name, target_path, body, raw_json, agent_id, ts';
 
 const API_ERROR_KINDS: ReadonlySet<string> = new Set<ApiErrorKind>([
@@ -219,6 +221,8 @@ function toTask(r: TaskRow): Task {
     apiErrorText: apiErrorKind(r.api_error) === null ? null : (r.api_error_text ?? ''),
     // Absent only on a database older than v17 that a test hands over.
     spunFromTaskId: r.spun_from_task_id ?? null,
+    // Absent only on a database older than v21 that a test hands over.
+    pinnedPosition: r.pinned_position ?? null,
   };
 }
 
@@ -313,6 +317,7 @@ export async function createTask(t: NewTask): Promise<Task> {
     apiError: null,
     apiErrorText: null,
     spunFromTaskId: t.spunFromTaskId ?? null,
+    pinnedPosition: null,
   };
 }
 
@@ -454,8 +459,12 @@ export async function purgeTaskHistory(id: number): Promise<void> {
  */
 export async function archiveTask(id: number): Promise<void> {
   const db = await getDb();
-  // An archived task has stopped on nothing (#338): its error mark goes with it.
-  await db.execute(`UPDATE tasks SET status = 'archived', api_error = NULL, api_error_text = NULL WHERE id = $1`, [id]);
+  // An archived task has stopped on nothing (#338): its error mark goes with
+  // it, and so does its pin (#469): it is out of the active list.
+  await db.execute(
+    `UPDATE tasks SET status = 'archived', api_error = NULL, api_error_text = NULL, pinned_position = NULL WHERE id = $1`,
+    [id],
+  );
   emitTasksChanged();
   await purgeTaskHistory(id);
 }

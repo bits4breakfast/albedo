@@ -100,6 +100,7 @@ describe('SHORTCUTS', () => {
       comboOf(ev({ key: 't', code: 'KeyT', metaKey: true }))?.combo,
       comboOf(ev({ key: 'T', code: 'KeyT', metaKey: true, shiftKey: true }))?.combo,
       comboOf(ev({ key: '†', code: 'KeyT', metaKey: true, altKey: true }))?.combo,
+      comboOf(ev({ key: 'π', code: 'KeyP', metaKey: true, altKey: true }))?.combo,
       comboOf(ev({ key: 'E', code: 'KeyE', metaKey: true, shiftKey: true }))?.combo,
       comboOf(ev({ key: 'S', code: 'KeyS', metaKey: true, shiftKey: true }))?.combo,
       comboOf(ev({ key: 'F6', code: 'F6', shiftKey: true }))?.combo,
@@ -331,6 +332,31 @@ describe('⌥⌘T, collapse the task list (#266)', () => {
     expect(terminalTakesKey(ev({ key: '†', code: 'KeyT', metaKey: true, altKey: true }))).toBe(false);
     expect(taskTerminalTakesKey(ev({ key: '†', code: 'KeyT', metaKey: true, altKey: true }))).toBe(false);
     expect(SHORTCUTS.find((s) => s.combo === 'mod+alt+t')?.keys).toBe('⌥⌘T');
+  });
+});
+
+describe('⌥⌘P, pin or unpin the selected task (#469)', () => {
+  it('maps by physical key: Option makes `key` "π" on macOS', () => {
+    expect(comboOf(ev({ key: 'π', code: 'KeyP', metaKey: true, altKey: true }))?.combo).toBe('mod+alt+p');
+    // Another layout's letter on that key is still the key.
+    expect(comboOf(ev({ key: 'z', code: 'KeyP', metaKey: true, altKey: true }))?.combo).toBe('mod+alt+p');
+  });
+
+  it('leaves ⇧⌘P Push, ⌘P unbound, and Control and ⌥⇧⌘P alone', () => {
+    expect(comboOf(ev({ key: 'P', code: 'KeyP', metaKey: true, shiftKey: true }))?.combo).toBe('mod+shift+p');
+    expect(comboOf(ev({ key: 'p', code: 'KeyP', metaKey: true }))).toBeNull();
+    expect(comboOf(ev({ key: '∏', code: 'KeyP', metaKey: true, shiftKey: true, altKey: true }))).toBeNull();
+    expect(comboOf(ev({ key: 'π', code: 'KeyP', ctrlKey: true, altKey: true }))).toBeNull();
+    expect(comboOf(ev({ key: 'π', code: 'KeyP', metaKey: true, ctrlKey: true, altKey: true }))).toBeNull();
+    expect(comboOf(ev({ key: 'π', code: 'KeyP', altKey: true }))).toBeNull();
+  });
+
+  it('is kept from the terminals, and in the shortcuts help', () => {
+    expect(terminalTakesKey(ev({ key: 'π', code: 'KeyP', metaKey: true, altKey: true }))).toBe(false);
+    expect(taskTerminalTakesKey(ev({ key: 'π', code: 'KeyP', metaKey: true, altKey: true }))).toBe(false);
+    // Ctrl+P stays the terminal's previous-command key.
+    expect(terminalTakesKey(ev({ key: 'p', code: 'KeyP', ctrlKey: true }))).toBe(true);
+    expect(SHORTCUTS.find((s) => s.combo === 'mod+alt+p')?.keys).toBe('⌥⌘P');
   });
 });
 

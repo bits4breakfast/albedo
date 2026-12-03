@@ -72,7 +72,7 @@ function task(over: Partial<Task> = {}): Task {
     reviewUrl: null,
     apiError: null,
     apiErrorText: null,
-    spunFromTaskId: null,
+    spunFromTaskId: null, pinnedPosition: null,
     ...over,
   };
 }
