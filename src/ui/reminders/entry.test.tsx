@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { createTestDb } from '../../db/testkit';
+import { createTestDb, seedProjectRows, type TestDb } from '../../db/testkit';
 import type { Task } from '../../types';
 
 const harness = vi.hoisted(() => ({ db: null as unknown }));
@@ -26,6 +26,7 @@ const { remindMenuItem } = await import('./menuItem');
 beforeEach(() => {
   resetDb();
   harness.db = createTestDb();
+  seedProjectRows(harness.db as TestDb, 1); // foreign keys are on: the tasks below name project 1
   setGitRunner(async () => ({ code: 1, stdout: '', stderr: '' }));
 });
 afterEach(cleanup);

@@ -107,19 +107,17 @@ function coerceBind(value: unknown): unknown {
 export function createTestDb(): TestDb {
   const db = new BetterSqlite3(':memory:');
 
-  // MATCH THE SHIPPED DRIVER, not better-sqlite3's own preference.
+  // MATCH THE SHIPPED DRIVER: foreign keys ON.
   //
-  // better-sqlite3 turns foreign keys ON by default; tauri-plugin-sql never
-  // issues `PRAGMA foreign_keys = ON`, so in the real app the REFERENCES
-  // clauses in schema.sql are documentation, not enforcement. Leaving them on
-  // here would make tests fail on inserts production accepts (and, worse, pass
-  // on orderings production would reject), which is the same drift the
-  // "schema must come from the real migration files" rule exists to prevent.
-  //
-  // If we ever enable foreign keys in the app, flip this and expect fallout:
-  // messages.task_id and tasks.project_id are both nullable references that
-  // the capture path writes before the referent necessarily exists.
-  db.pragma('foreign_keys = OFF');
+  // tauri-plugin-sql 2.6 connects with `Pool::connect(url)`, and sqlx-sqlite
+  // 0.8's `SqliteConnectOptions::new` sets `PRAGMA foreign_keys = ON` for every
+  // connection it opens (options/mod.rs: "We choose to enable foreign key
+  // enforcement by default"). So the REFERENCES clauses in the schema ARE
+  // enforced in the app. This harness was OFF on the belief that they were
+  // not, and so passed a deleteTask that production rejected (#470): a task
+  // with a reminder could not be deleted. Do not turn it off again; a test
+  // that needs a parent row inserts one.
+  db.pragma('foreign_keys = ON');
 
   db.exec(schemaSql);
   for (const { name, sql } of migrationsInOrder()) {
@@ -220,6 +218,31 @@ export function seedTurn(db: TestDb, turn: SeedTurn): void {
       turn.ts,
     );
   });
+}
+
+/**
+ * Insert bare project rows with these ids, for tests whose tasks name a
+ * project they never created. Like {@link seedTaskRows}: foreign keys are on.
+ */
+export function seedProjectRows(db: TestDb, ...ids: number[]): void {
+  const insert = db.raw.prepare(
+    `INSERT OR IGNORE INTO projects (id, name, repo_path, worktree_root, created_at) VALUES (?, ?, ?, ?, 0)`,
+  );
+  for (const id of ids) insert.run(id, `project ${id}`, `/seed/project-${id}`, `/seed/worktrees-${id}`);
+}
+
+/**
+ * Insert bare task rows with these ids, for tests that write rows referencing
+ * a task (messages, comments, previews, reminders) and care nothing for the
+ * task itself. Foreign keys are on (see createTestDb), so the referent must
+ * exist first, as in the app. An id already present is left as it is.
+ */
+export function seedTaskRows(db: TestDb, ...ids: number[]): void {
+  const insert = db.raw.prepare(
+    `INSERT OR IGNORE INTO tasks (id, title, repo_path, base_branch, branch, worktree_path, status, created_at)
+     VALUES (?, ?, '/seed/repo', 'main', ?, ?, 'idle', 0)`,
+  );
+  for (const id of ids) insert.run(id, `task ${id}`, `seed-${id}`, `/seed/wt/${id}`);
 }
 
 /** Register a transcript file row, which is where cwd and title come from. */

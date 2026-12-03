@@ -38,7 +38,7 @@ const { default: TaskList } = await import('./TaskList');
 const { openExternal } = await import('../lib/openUrl');
 const store = await import('../gh/reviewStore');
 const { KEYS } = await import('./persisted');
-const { createTestDb } = await import('../db/testkit');
+const { createTestDb, seedTaskRows } = await import('../db/testkit');
 const { resetDb } = await import('../db');
 const { addComment } = await import('../db/comments');
 const guideStore = await import('../guide/store');
@@ -74,6 +74,8 @@ const fetches: string[] = [];
 beforeEach(() => {
   resetDb();
   harness.db = createTestDb();
+  // Foreign keys are on: the comments below are written for task 7.
+  seedTaskRows(harness.db as import('../db/testkit').TestDb, 7);
   data = new Map();
   Object.defineProperty(window, 'localStorage', {
     configurable: true,

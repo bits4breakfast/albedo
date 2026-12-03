@@ -172,6 +172,16 @@ Mistakes that were made here once, so nobody makes them twice. Each entry says w
 - **A kill whose second half never ran on quit.** Closing a task HUPs its process group and SIGKILLs it 2 s later from a timer thread, but quitting Albedo released only keep-awake: the closed pty masters HUPed each foreground group, the timer died with the app, and a dev server ignoring SIGHUP kept running (#360, audit). **Rule:** a cleanup that relies on a delayed step also runs that step, bounded, on the exit path (`PtyRegistry::shutdown`).
 - **A paused reader held a SIGKILL.** Near-miss in #366's own tests: with output pacing, a kill of a session whose page had stopped acknowledging never completed. On macOS a session leader cannot finish exiting -- even on SIGKILL -- while output it wrote sits unread on its terminal, so a reader paused for the page kept the process alive. **Rule:** anything that stops reading a pty (`Flow` in pty.rs) is released by every path that ends the session (`terminate`, `shutdown`, the waiter), and nothing may wait on the page without a timeout.
 
+- **A delete that failed on a foreign key, in a dialog that said nothing.** Owner-reported (#470): in Delete Task, pressing Delete -- also with "Delete the Task Only" -- left the dialog open and nothing happened. Two mistakes together:
+  - **Foreign keys assumed off.** CLAUDE.md and `testkit.ts` said tauri-plugin-sql never turns them on, so `REFERENCES` was documentation. It does: sqlx-sqlite 0.8 sets `PRAGMA foreign_keys = ON` on every connection. The task had a reminder (`reminders.task_id REFERENCES tasks(id)`), `deleteTask` never touched reminders, so `DELETE FROM tasks` failed with "FOREIGN KEY constraint failed" -- after `purgeTaskHistory` had already removed its messages. The harness ran with foreign keys off, so its tests passed.
+  - **The failure was swallowed.** `ArchiveTaskDialog.confirm` called `onDeleted` without waiting, and `AppDialogs` ran `deleteTask` fire-and-forget with only `console.error` on rejection: the dialog stayed open and its error area, which showed git failures only, said nothing.
+
+  **Rule:**
+  - Foreign keys are on in the app and in the test harness; never turn them off in a test. Check a claim about the database driver against its source before building on it.
+  - Every table that references `tasks(id)` is handled in `deleteTask` before the row goes, and listed in `TASK_REFERENCES`; `src/db/deleteTask.fk.test.ts` reads the schema's foreign keys and fails on one that is not.
+  - A dialog's confirm awaits every step it triggers, git and row alike, and shows a failure of any of them in the dialog, saying which step failed; the button becomes usable again, and a retry does not redo a step that already succeeded.
+  - A failure the user saw nothing of is also logged under `~/.albedo/logs/` (`appendAlbedoLog`), so the cause can be read after the fact.
+
 ## Data and contracts
 
 - **`schema.sql` is migration v1 and is never edited.** tauri-plugin-sql checksums applied migrations. New columns go in a new numbered migration, registered in `src-tauri/src/lib.rs`.

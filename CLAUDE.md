@@ -342,11 +342,20 @@ cargo fmt --all && cargo clippy --manifest-path src-tauri/Cargo.toml --workspace
 npm run build:mcp     # the MCP server, beside a dev build's binary (tauri dev runs it)
 ```
 
-## Foreign keys are not enforced
+## Foreign keys are enforced
 
-`tauri-plugin-sql` never issues `PRAGMA foreign_keys = ON`, so every
-`REFERENCES` clause in the schema is documentation. The test harness sets it OFF
-deliberately to match — a harness stricter than production fails on valid
-inserts and, worse, can pass on orderings production would reject. If it is ever
-turned on, expect fallout: `messages.task_id` and `tasks.project_id` are both
-written before the referent necessarily exists.
+Every `REFERENCES` clause in the schema is enforced in the app.
+tauri-plugin-sql 2.6 opens its pool with `Pool::connect(url)`, and sqlx-sqlite
+0.8's `SqliteConnectOptions::new` sets `PRAGMA foreign_keys = ON` on every
+connection (`sqlx-sqlite/src/options/mod.rs`: "We choose to enable foreign key
+enforcement by default"). This file used to say the opposite, and #470 was the
+result: a task with a reminder could not be deleted ("FOREIGN KEY constraint
+failed"), and nothing in the tests saw it because the harness had them off.
+
+- The test harness (`src/db/testkit.ts`) turns them ON to match. Do not turn
+  them off; a test that needs a parent row inserts one.
+- A row that references another must be written after its referent, and
+  deleted before it. `deleteTask` removes every row that references
+  `tasks(id)` first; `TASK_REFERENCES` in `src/db/index.ts` lists them, and
+  `src/db/deleteTask.fk.test.ts` fails when the schema gains one it does not
+  handle.

@@ -7,7 +7,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createTestDb, type TestDb } from './testkit';
+import { createTestDb, type TestDb, seedTaskRows } from './testkit';
 
 const harness = vi.hoisted(() => ({ db: null as unknown }));
 
@@ -30,6 +30,7 @@ let line = 0;
 beforeEach(() => {
   resetDb();
   db = createTestDb();
+  seedTaskRows(db, 1); // foreign keys are on: the rows below reference these tasks
   harness.db = db;
 });
 

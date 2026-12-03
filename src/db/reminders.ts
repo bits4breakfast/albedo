@@ -1,5 +1,6 @@
 /**
  * Reminders (migration 0010, issue #156): rows and their state changes.
+ * 0010's comment that deleting a task keeps its reminders is superseded by #470.
  *
  * Plain storage. What a reminder captures when it is set, when it fires and
  * where its card goes live in src/reminders/; this file only reads and
@@ -185,6 +186,26 @@ export async function deleteReminder(id: number): Promise<void> {
   const db = await getDb();
   await db.execute(`DELETE FROM reminders WHERE id = $1`, [id]);
   changed();
+}
+
+/**
+ * Before a task row is deleted (deleteTask), by the owner's decision (#470):
+ * the reminders SET ON it are deleted, and any other task's reminder whose
+ * card it showed loses that card (`card_task_id` NULL) but is kept. Both
+ * columns reference `tasks(id)` and foreign keys are enforced, so neither may
+ * still point at the task when its row goes. Archive keeps everything.
+ *
+ * A kept reminder with no card is handled by the scheduler as it stands: a
+ * `fired` one is undelivered (listUndelivered) and shown again in its own
+ * task or a replacement; a `snoozed` or `pending` one fires into its own task
+ * when due (cardTaskFor falls back to task_id); `sent` and `dismissed` are
+ * done and never read the column again.
+ */
+export async function deleteRemindersOfTask(taskId: number): Promise<void> {
+  const db = await getDb();
+  const deleted = await db.execute(`DELETE FROM reminders WHERE task_id = $1`, [taskId]);
+  const detached = await db.execute(`UPDATE reminders SET card_task_id = NULL WHERE card_task_id = $1`, [taskId]);
+  if (deleted.rowsAffected > 0 || detached.rowsAffected > 0) changed();
 }
 
 // ---------------------------------------------------------------------------

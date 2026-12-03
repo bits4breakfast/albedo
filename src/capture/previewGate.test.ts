@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTestDb } from '../db/testkit';
+import { createTestDb, seedTaskRows, type TestDb } from '../db/testkit';
 
 const h = vi.hoisted(() => ({ home: '', db: null as unknown }));
 
@@ -80,6 +80,7 @@ beforeEach(async () => {
   h.home = mkdtempSync(join(tmpdir(), 'albedo-previews-'));
   resetDb();
   h.db = createTestDb();
+  seedTaskRows(h.db as TestDb, TASK); // foreign keys are on: the rows below reference these tasks
   gate.__resetPreviewGate();
   await stopInbox();
   await gate.startPreviewGate();

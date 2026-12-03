@@ -1,7 +1,8 @@
 /**
- * A new task for a reminder whose own task is gone: archived, deleted, or on
- * a session that can no longer be resumed. Opened in the same project, and as
- * close to where the work stood as git still allows.
+ * A new task for a reminder whose own task is gone: archived, or on a
+ * session that can no longer be resumed. (Deleting a task deletes its
+ * reminders, #470, so a deleted task leaves none to replace.) Opened in the
+ * same project, and as close to where the work stood as git still allows.
  *
  * ## The rule
  *

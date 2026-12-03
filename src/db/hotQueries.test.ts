@@ -12,7 +12,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createTestDb, type TestDb } from './testkit';
+import { createTestDb, type TestDb, seedTaskRows } from './testkit';
 
 const harness = vi.hoisted(() => ({ db: null as unknown }));
 
@@ -39,6 +39,7 @@ let db: TestDb;
 beforeEach(() => {
   resetDb();
   db = createTestDb();
+  seedTaskRows(db, 1, 2, 9); // foreign keys are on: the rows below reference these tasks
   harness.db = db;
 });
 
@@ -174,6 +175,7 @@ describe('status read: parent-only rows of one session (#361)', () => {
     for (const seed of [1, 2, 3]) {
       resetDb();
       db = createTestDb();
+      seedTaskRows(db, 1, 2, 9);
       harness.db = db;
       insertRows(synthetic(seed, { subagents: true }));
       let compared = 0;
@@ -265,6 +267,7 @@ describe('context read (#361)', () => {
     for (const seed of [11, 12, 13]) {
       resetDb();
       db = createTestDb();
+      seedTaskRows(db, 1, 2, 9);
       harness.db = db;
       insertRows(synthetic(seed, { subagents: false, lines: 30 }));
       expect(await newContextRows(ALL)).toEqual(oldContextRows(ALL, ''));
@@ -289,6 +292,7 @@ describe('context read (#361)', () => {
     for (const seed of [21, 22, 23]) {
       resetDb();
       db = createTestDb();
+      seedTaskRows(db, 1, 2, 9);
       harness.db = db;
       const parent = 'AND agent_id IS NULL';
       insertRows(synthetic(seed, { subagents: true, lines: 30 }));

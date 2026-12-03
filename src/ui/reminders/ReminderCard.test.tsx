@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { createTestDb } from '../../db/testkit';
+import { createTestDb, seedProjectRows, type TestDb } from '../../db/testkit';
 
 const harness = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock('@tauri-apps/plugin-sql', () => ({
@@ -56,6 +56,7 @@ let head = SHA;
 beforeEach(() => {
   resetDb();
   harness.db = createTestDb();
+  seedProjectRows(harness.db as TestDb, 1); // foreign keys are on: the task below names project 1
   gw.live.clear();
   gw.turn.clear();
   gw.sent = [];
