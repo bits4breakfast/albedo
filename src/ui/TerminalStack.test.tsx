@@ -53,7 +53,7 @@ function task(id: number, over: Partial<Task> = {}): Task {
     reviewUrl: null,
     apiError: null,
     apiErrorText: null,
-    spunFromTaskId: null,
+    spunFromTaskId: null, pinnedPosition: null,
     ...over,
   };
 }
@@ -80,6 +80,7 @@ const CHANGED: { [K in keyof Task]-?: Task[K] } = {
   apiError: 'overloaded',
   apiErrorText: 'API Error: Overloaded',
   spunFromTaskId: 7,
+  pinnedPosition: 1.5,
 };
 
 const stable = {

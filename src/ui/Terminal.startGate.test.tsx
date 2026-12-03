@@ -113,7 +113,7 @@ function task(): Task {
     reviewUrl: null,
     apiError: null,
     apiErrorText: null,
-    spunFromTaskId: null,
+    spunFromTaskId: null, pinnedPosition: null,
   };
 }
 

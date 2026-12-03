@@ -75,7 +75,7 @@ const BAR_TASK = {
   summary: null,
   apiError: null,
   apiErrorText: null,
-  spunFromTaskId: null,
+  spunFromTaskId: null, pinnedPosition: null,
 } as unknown as import('../types').Task;
 
 /**

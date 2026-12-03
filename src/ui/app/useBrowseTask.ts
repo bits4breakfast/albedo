@@ -33,7 +33,7 @@ export default function useBrowseTask(selected: Task | null, activeProject: Proj
       reviewUrl: null,
       apiError: null,
       apiErrorText: null,
-      spunFromTaskId: null,
+      spunFromTaskId: null, pinnedPosition: null,
     };
   }, [selected, activeProject]);
 }

@@ -35,6 +35,13 @@
  *                    ready for review (gh/draftReady.ts)
  *   Idle             everything else that is live: no changes, a chat
  *
+ * Pinned (#469) is laid over that, by `listGroupOf`: a pinned task is drawn
+ * in Pinned, right after Stopped on an Error, whatever group above it would
+ * put it in -- unless that is Needs You or Stopped on an Error, which wait on
+ * you and so keep it until they are resolved, or Archived. The group the
+ * table gives is still its state: the Pinned row says it in words
+ * (`STATE_WORD`).
+ *
  * "Open" is open and not a draft: once a PR is up for review, GitHub's state
  * decides, whatever the guide marks say. A chat has no branch and no PR, so
  * it never reaches the PR or review groups. My Review waits for gh's first
@@ -47,10 +54,12 @@
 import type { Task } from '../types';
 import type { PrStatus } from '../gh/prStatus';
 import { prLookupBranch } from '../gh/prBranch';
+import { comparePinned, isPinned } from './pinned';
 
 export type GroupKey =
   | 'blocked'
   | 'errored'
+  | 'pinned'
   | 'active'
   | 'review'
   | 'mine'
@@ -64,6 +73,7 @@ export type GroupKey =
 export const GROUP_ORDER: readonly GroupKey[] = [
   'blocked',
   'errored',
+  'pinned',
   'active',
   'review',
   'mine',
@@ -78,6 +88,7 @@ export const GROUP_ORDER: readonly GroupKey[] = [
 export const GROUP_TITLE: Record<GroupKey, string> = {
   blocked: 'Needs You',
   errored: 'Stopped on an Error',
+  pinned: 'Pinned',
   active: 'Running',
   review: 'Ready to Review',
   mine: 'My Review',
@@ -98,6 +109,7 @@ export const GROUP_TITLE: Record<GroupKey, string> = {
 export const GROUP_HUE: Record<GroupKey, string> = {
   blocked: 'blocked',
   errored: 'errored',
+  pinned: 'pinned',
   active: 'running',
   review: 'review',
   mine: 'review',
@@ -114,13 +126,15 @@ export const GROUP_HUE: Record<GroupKey, string> = {
  * as work moves along. A number is the filled fraction; `full` a solid dot,
  * `check` a solid dot with a check, `thin` archived's thin ring, `ring` a
  * heavier empty ring (Stopped on an Error: work that went nowhere, beside
- * Needs You's solid dot and in a red of its own, #338).
+ * Needs You's solid dot and in a red of its own, #338), `pin` the pin glyph
+ * (Pinned, #469: not a stage of work, so not a pie).
  */
-export type GroupPieShape = number | 'full' | 'check' | 'thin' | 'ring';
+export type GroupPieShape = number | 'full' | 'check' | 'thin' | 'ring' | 'pin';
 
 export const GROUP_PIE: Record<GroupKey, GroupPieShape> = {
   blocked: 'full',
   errored: 'ring',
+  pinned: 'pin',
   active: 1 / 4,
   review: 1 / 2,
   mine: 1 / 2,
@@ -262,6 +276,32 @@ export function groupOf(
   return 'quiet';
 }
 
+/**
+ * The group a task is drawn in (#469): {@link groupOf}, with Pinned laid over
+ * it. A pinned task is in Pinned unless it waits on you (Needs You, Stopped
+ * on an Error) or is archived; it comes back once it no longer waits.
+ */
+export function listGroupOf(
+  task: Pick<Task, 'kind' | 'status' | 'seenAt' | 'apiError' | 'branch' | 'baseBranch' | 'pinnedPosition'>,
+  facts: GroupFacts,
+): { group: GroupKey; state: GroupKey } {
+  const state = groupOf(task, facts);
+  const pinned = isPinned(task) && state !== 'blocked' && state !== 'errored' && state !== 'archived';
+  return { group: pinned ? 'pinned' : state, state };
+}
+
+/**
+ * A Pinned row's state, in its group's own words (#469): "Running", "Ready
+ * to Review", "Approved"… Idle says nothing -- the age says enough -- and
+ * neither does My Review when its row already says what is left of the
+ * review ("2 of 5 reviewed").
+ */
+export function stateWord(state: GroupKey, gate: string | null): string | null {
+  if (state === 'quiet' || state === 'pinned') return null;
+  if (state === 'mine' && gate) return null;
+  return GROUP_TITLE[state];
+}
+
 function recency(t: Pick<Task, 'lastActivityAt' | 'createdAt'>): number {
   return t.lastActivityAt ?? t.createdAt;
 }
@@ -274,16 +314,18 @@ function doneAt(t: Pick<Task, 'lastActivityAt' | 'createdAt'>, facts: GroupFacts
 
 /**
  * Order within a group. Ready to Review is oldest finish first, so nothing
- * waits forever behind newer work; Done is newest first; the rest are most
- * recent activity first, as the list always was.
+ * waits forever behind newer work; Done is newest first; Pinned is the
+ * user's own order (#469); the rest are most recent activity first, as the
+ * list always was.
  */
 export function compareInGroup(
   group: GroupKey,
-  a: Pick<Task, 'id' | 'lastActivityAt' | 'createdAt'>,
+  a: Pick<Task, 'id' | 'lastActivityAt' | 'createdAt' | 'pinnedPosition'>,
   fa: GroupFacts,
-  b: Pick<Task, 'id' | 'lastActivityAt' | 'createdAt'>,
+  b: Pick<Task, 'id' | 'lastActivityAt' | 'createdAt' | 'pinnedPosition'>,
   fb: GroupFacts,
 ): number {
+  if (group === 'pinned') return comparePinned(a, b);
   let d: number;
   if (group === 'review') d = (fa.finishedAt ?? 0) - (fb.finishedAt ?? 0);
   else if (group === 'done') d = doneAt(b, fb) - doneAt(a, fa);

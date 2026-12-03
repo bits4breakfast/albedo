@@ -161,6 +161,23 @@
  * other keydown listener in src (none reads T), and the native menu (only
  * ⌘Q and ⌘W). Nothing else binds ⌥⌘T.
  *
+ * ## ⌥⌘P: Pin or Unpin the selected task
+ *
+ * Keeps the task in Pinned, or lets it go back to the group its state gives
+ * it (#469), as the item in its ⋯ menus. P for Pin; ⇧⌘P is Push. Command and
+ * Option, from `code` (`KeyP`): Option turns `key` into `π` on macOS. Never
+ * Control: Ctrl+P is the terminal's previous-command key. Live while typing,
+ * as ⌥⌘T: it changes the list, not the text, and no field claims it. Taken
+ * from the terminals (TAKEN_FROM_TERMINAL), which treat Option as Meta and
+ * would otherwise send `Esc p` too. Once per press: a held key would pin and
+ * unpin in turn (`e.repeat`), and not while an input method composes, nor
+ * over a modal dialog. Checked: CodeMirror's default, history and search
+ * keymaps (no P with Mod-Alt; their only P is Ctrl-p, cursor up on macOS),
+ * the editor's own keys (FileEditor.tsx: Mod-Alt-M and ⌥⌘B; editorKeys.ts),
+ * GuidePane's and the transcript's keydown listeners (none reads P),
+ * focusAreas.ts, and the native menu (only ⌘Q and ⌘W). Nothing else binds
+ * ⌥⌘P.
+ *
  * ## ⌘↑ / ⌘↓: previous and next task
  *
  * The same step as ⌘[ / ⌘] (#398), in the list's own order. macOS only
@@ -254,6 +271,7 @@ export type Combo =
   | 'mod+alt+o'
   | 'mod+shift+f'
   | 'mod+shift+p'
+  | 'mod+alt+p'
   | 'mod+shift+r'
   | 'mod+shift+g'
   | 'mod+u'
@@ -334,6 +352,7 @@ export const SHORTCUTS: readonly ShortcutDoc[] = [
   { combo: 'shift shift', keys: '⇧⇧', description: 'Search Everywhere' },
   { combo: 'mod+shift+f', keys: '⇧⌘F', description: 'Find in Files (in the Review Guide: Search All Its Files)' },
   { combo: 'mod+shift+p', keys: '⇧⌘P', description: 'Push the Selected Task (Commits First)' },
+  { combo: 'mod+alt+p', keys: '⌥⌘P', description: 'Pin / Unpin the Selected Task' },
   {
     combo: 'mod+shift+r',
     keys: '⇧⌘R',
@@ -478,6 +497,11 @@ export function comboOf(
   if (e.code === 'KeyP' && e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey) {
     return { combo: 'mod+shift+p', digit: null };
   }
+  // Pin or Unpin (#469): Command and Option, from `code` (⌥P is π on
+  // macOS). Before the Alt check, which would refuse it.
+  if (e.code === 'KeyP' && e.metaKey && e.altKey && !e.shiftKey && !e.ctrlKey) {
+    return { combo: 'mod+alt+p', digit: null };
+  }
   // Remote Control, on the same terms: Ctrl+R is the terminal's reverse search.
   if (e.code === 'KeyR' && e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey) {
     return { combo: 'mod+shift+r', digit: null };
@@ -583,6 +607,7 @@ const TAKEN_FROM_TERMINAL: ReadonlySet<Combo> = new Set([
   'mod+shift+g',
   'mod+shift+t',
   'mod+alt+t',
+  'mod+alt+p',
   'mod+shift+e',
   'mod+shift+s',
 ]);

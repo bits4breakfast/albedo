@@ -214,6 +214,13 @@ export interface Task {
    * archived or deleted. Null: not spun out.
    */
   spunFromTaskId: number | null;
+  /**
+   * Pinned to keep it in view (migration v21, #469): its place in the task
+   * list's Pinned group, lowest first, or null when it is not pinned. A
+   * fraction, so a move writes this one row (`ui/pinned.ts`). Set and moved
+   * only by the user; cleared by Mark as Done and Archive.
+   */
+  pinnedPosition: number | null;
 }
 
 export type NewTask = Omit<
@@ -229,6 +236,7 @@ export type NewTask = Omit<
   | 'apiError'
   | 'apiErrorText'
   | 'spunFromTaskId'
+  | 'pinnedPosition'
 > & {
   /** Set only by opening a pull request for review (#287); absent is your own task. */
   reviewUrl?: string | null;

@@ -97,6 +97,18 @@ export function ChatIcon({ size }: { size?: number }) {
   );
 }
 
+/** A push pin's outline (#469): a pinned task. Shared by the Pinned group's header and a pinned row. */
+export const PIN_PATH = 'M6 2h4l-.5 4 2.5 2.5H4L6.5 6 6 2zM8 8.5V14';
+
+/** A push pin: a pinned task (#469). Decorative; the words beside it, or its holder's label, name it. */
+export function PinIcon({ size }: { size?: number }) {
+  return (
+    <Glyph size={size}>
+      <path d={PIN_PATH} />
+    </Glyph>
+  );
+}
+
 /** A clock face: when a task will next wake itself (#443). Beside the time in words, never alone. */
 export function ClockIcon({ size }: { size?: number }) {
   return (

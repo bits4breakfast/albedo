@@ -45,6 +45,7 @@ export default function useAppShortcuts({
   setTaskListCollapsed,
   editorShowing,
   setRenaming,
+  togglePin,
 }: {
   readingTabs: RightTab[];
   activeTab: RightTab;
@@ -66,6 +67,8 @@ export default function useAppShortcuts({
   setTaskListCollapsed: Layout['setTaskListCollapsed'];
   editorShowing: boolean;
   setRenaming: Dispatch<SetStateAction<{ id: number; by: 'key' | 'pointer' } | null>>;
+  /** Pin or Unpin a task (#469), as its ⋯ menus do. */
+  togglePin: (task: Task) => void;
 }): void {
   const stepReadingTab = useCallback(
     (delta: number) => {
@@ -217,6 +220,14 @@ export default function useAppShortcuts({
     'mod+alt+t': () => {
       if (modalOpen()) return;
       setTaskListCollapsed((c) => !c);
+    },
+    // Pin or Unpin the selected task (#469). Live while typing, as ⌥⌘T;
+    // once per press, never mid-composition, never over a dialog (shortcuts.ts).
+    'mod+alt+p': {
+      run: () => {
+        if (selected) togglePin(selected);
+      },
+      unless: (e) => e.repeat || e.isComposing || e.keyCode === 229 || modalOpen(),
     },
     'mod+shift+[': () => stepProject(-1),
     'mod+shift+]': () => stepProject(1),

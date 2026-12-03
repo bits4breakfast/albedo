@@ -158,6 +158,8 @@ const M0019_FTS_BODY_UPDATES: &str =
     include_str!("../../src/db/migrations/0019_fts_body_updates.sql");
 /// v20: comments.side -- a comment on removed lines, by the base's lines (#402).
 const M0020_COMMENT_SIDE: &str = include_str!("../../src/db/migrations/0020_comment_side.sql");
+/// v21: tasks.pinned_position -- a task pinned to keep it in view (#469).
+const M0021_PINNED: &str = include_str!("../../src/db/migrations/0021_pinned.sql");
 
 pub fn run() {
     let migrations = vec![
@@ -279,6 +281,12 @@ pub fn run() {
             version: 20,
             description: "comments.side",
             sql: M0020_COMMENT_SIDE,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 21,
+            description: "tasks.pinned_position",
+            sql: M0021_PINNED,
             kind: MigrationKind::Up,
         },
     ];

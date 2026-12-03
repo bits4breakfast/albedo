@@ -13,6 +13,8 @@ import {
   GROUP_TITLE,
   groupOf,
   hasWorkToReview,
+  listGroupOf,
+  stateWord,
   seenUpdate,
   stoppedOnError,
   unseenFinish,
@@ -25,7 +27,7 @@ function task(over: Partial<Task> = {}): Task {
   return {
     id: 1, title: 't', projectId: 1, repoPath: '/r', baseBranch: 'main', branch: 'b', worktreePath: '/wt/b',
     sessionId: 's', ownsWorktree: true, createdBranch: true, kind: 'work', status: 'idle',
-    createdAt: 0, lastActivityAt: 100, seenAt: 1_000, summary: null, reviewUrl: null, apiError: null, apiErrorText: null, spunFromTaskId: null, ...over,
+    createdAt: 0, lastActivityAt: 100, seenAt: 1_000, summary: null, reviewUrl: null, apiError: null, apiErrorText: null, spunFromTaskId: null, pinnedPosition: null, ...over,
   };
 }
 
@@ -375,7 +377,7 @@ describe('failing checks (#278)', () => {
 describe('the groups (#278)', () => {
   it('in the order decided', () => {
     expect(GROUP_ORDER.map((k) => GROUP_TITLE[k])).toEqual([
-      'Needs You', 'Stopped on an Error', 'Running', 'Ready to Review', 'My Review', 'In Review', 'Awaiting Review', 'Approved', 'Idle', 'Done',
+      'Needs You', 'Stopped on an Error', 'Pinned', 'Running', 'Ready to Review', 'My Review', 'In Review', 'Awaiting Review', 'Approved', 'Idle', 'Done',
       'Archived',
     ]);
   });
@@ -384,12 +386,12 @@ describe('the groups (#278)', () => {
     expect(GROUP_HUE.review).toBe(GROUP_HUE.mine);
     expect(GROUP_HUE.team).toBe(GROUP_HUE.awaiting);
     const live = GROUP_ORDER.filter((k) => k !== 'archived');
-    expect(new Set(live.map((k) => GROUP_HUE[k])).size).toBe(8);
+    expect(new Set(live.map((k) => GROUP_HUE[k])).size).toBe(9);
   });
 
   it('each header icon fills as the work moves along', () => {
     expect(GROUP_PIE).toMatchObject({
-      blocked: 'full', errored: 'ring', active: 0.25, review: 0.5, mine: 0.5, awaiting: 0.625, team: 0.75, approved: 0.875, quiet: 0,
+      blocked: 'full', errored: 'ring', pinned: 'pin', active: 0.25, review: 0.5, mine: 0.5, awaiting: 0.625, team: 0.75, approved: 0.875, quiet: 0,
       done: 'check',
     });
   });
@@ -439,5 +441,84 @@ describe('a trigger card waiting (#448)', () => {
     expect(groupOf(task({ status: 'archived' }), facts({ trigger: true }))).toBe('archived');
     expect(groupOf(task(), facts({ trigger: false, pr: pr('merged', '2026-11-19T14:02:00Z') }))).toBe('done');
     expect(groupOf(task({ status: 'running' }), facts())).toBe('active');
+  });
+});
+
+describe('Pinned (#469)', () => {
+  const pinned = { pinnedPosition: 1 };
+  const unseen = { finishedAt: 2_000 };
+  const failing = { kind: 'failing', failing: 1, total: 3 } as const;
+  const place = (t: Task, f: GroupFacts) => listGroupOf(t, f);
+
+  it('keeps a pinned task in Pinned whatever its state, and says the state', () => {
+    // Running, Ready to Review, My Review, the PR stages, Done (a merge) and Idle.
+    const cases: [Task, GroupFacts, GroupKey][] = [
+      [task({ ...pinned, status: 'running' }), facts(), 'active'],
+      [task(pinned), facts({ ...unseen, work: true }), 'review'],
+      [task({ ...pinned, seenAt: 3_000 }), facts({ ...unseen, work: true }), 'mine'],
+      [task(pinned), facts({ pr: pr('open', null, { review: 'approved' }) }), 'approved'],
+      [task(pinned), facts({ pr: pr('open', null, { review: 'changes-requested' }) }), 'team'],
+      [task(pinned), facts({ pr: pr('open') }), 'awaiting'],
+      [task(pinned), facts({ pr: pr('merged') }), 'done'],
+      [task(pinned), facts(), 'quiet'],
+      [task({ ...pinned, kind: 'chat' }), facts(), 'quiet'],
+    ];
+    for (const [t, f, state] of cases) {
+      expect(place(t, f), state).toEqual({ group: 'pinned', state });
+      // The state is what the table gives, pinned or not.
+      expect(groupOf(t, f)).toBe(state);
+    }
+  });
+
+  it('lets what waits on you take it, and gives it back once resolved', () => {
+    // A prompt, a trigger card, failing checks: Needs You. An API error: Stopped on an Error.
+    expect(place(task({ ...pinned, status: 'blocked' }), facts())).toEqual({ group: 'blocked', state: 'blocked' });
+    expect(place(task(pinned), facts({ trigger: true }))).toEqual({ group: 'blocked', state: 'blocked' });
+    expect(place(task(pinned), facts({ pr: pr('open', null, { checks: failing }) }))).toEqual({ group: 'blocked', state: 'blocked' });
+    expect(place(task({ ...pinned, apiError: 'overloaded', apiErrorText: 'x' }), facts())).toEqual({ group: 'errored', state: 'errored' });
+    // Resolved: back in Pinned.
+    expect(place(task(pinned), facts({ trigger: false })).group).toBe('pinned');
+    expect(place(task(pinned), facts({ pr: pr('open', null, { checks: { kind: 'passing', total: 3 } }) })).group).toBe('pinned');
+  });
+
+  it('never holds an archived task', () => {
+    expect(place(task({ ...pinned, status: 'archived' }), facts())).toEqual({ group: 'archived', state: 'archived' });
+  });
+
+  it('leaves an unpinned task where it always was', () => {
+    const cases: [Partial<Task>, GroupFacts][] = [
+      [{ status: 'running' }, facts()],
+      [{}, facts({ ...unseen, work: true })],
+      [{}, facts({ pr: pr('open') })],
+      [{ status: 'done' }, facts()],
+      [{}, facts()],
+      [{ status: 'blocked' }, facts()],
+    ];
+    for (const [over, f] of cases) {
+      const t = task(over);
+      expect(place(t, f)).toEqual({ group: groupOf(t, f), state: groupOf(t, f) });
+    }
+  });
+
+  it('orders Pinned by position, ties by id, whatever the activity', () => {
+    const f = facts();
+    const rows = [
+      task({ id: 1, pinnedPosition: 3, lastActivityAt: 9_000 }),
+      task({ id: 2, pinnedPosition: 1.5, lastActivityAt: 1 }),
+      task({ id: 3, pinnedPosition: 3, lastActivityAt: 1 }),
+      task({ id: 4, pinnedPosition: -1, lastActivityAt: 5 }),
+    ];
+    expect([...rows].sort((a, b) => compareInGroup('pinned', a, f, b, f)).map((t) => t.id)).toEqual([4, 2, 1, 3]);
+  });
+
+  it('says the state in its group’s words; Idle and a My Review with its gate say nothing more', () => {
+    expect(stateWord('active', null)).toBe('Running');
+    expect(stateWord('review', null)).toBe('Ready to Review');
+    expect(stateWord('approved', null)).toBe('Approved');
+    expect(stateWord('awaiting', null)).toBe('Awaiting Review');
+    expect(stateWord('done', null)).toBe('Done');
+    expect(stateWord('mine', null)).toBe('My Review');
+    expect(stateWord('mine', '2 of 5 reviewed')).toBeNull();
+    expect(stateWord('quiet', null)).toBeNull();
   });
 });

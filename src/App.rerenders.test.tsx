@@ -150,7 +150,7 @@ function task(id: number): Task {
     reviewUrl: null,
     apiError: null,
     apiErrorText: null,
-    spunFromTaskId: null,
+    spunFromTaskId: null, pinnedPosition: null,
   };
 }
 
