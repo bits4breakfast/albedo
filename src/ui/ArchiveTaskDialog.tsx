@@ -63,8 +63,12 @@ export interface ArchiveTaskDialogProps {
   /** Defaults to `archive`, so an existing caller is unaffected. */
   intent?: EndIntent;
   onClose: () => void;
-  /** Called after the chosen git work succeeded. The shell flips the status. */
-  onArchived: (taskId: number) => void;
+  /**
+   * Called after the chosen git work succeeded. The shell flips the status.
+   * A returned promise is awaited: if it rejects, the dialog stays open and
+   * says what failed (see `onDeleted`).
+   */
+  onArchived: (taskId: number) => void | Promise<void>;
   /**
    * Called after the chosen git work succeeded, for `intent === 'delete'`.
    *
@@ -74,8 +78,12 @@ export interface ArchiveTaskDialogProps {
    *
    * This dialog tells the user in as many words that the conversation is
    * removed from Albedo. That sentence is a promise the data layer keeps.
+   *
+   * Return the promise of the whole removal: the dialog awaits it and, if it
+   * rejects, stays open with the message and the button usable again (#470).
+   * Closing on success is the caller's job, as before.
    */
-  onDeleted?: (taskId: number) => void;
+  onDeleted?: (taskId: number) => void | Promise<void>;
   /**
    * The other tasks, to tell whether a live one runs in the same directory
    * (a resumed session, a reused slug). If so, removal is not offered.
@@ -158,6 +166,11 @@ export function ArchiveTaskDialog({
   const [error, setError] = useState<string | null>(null);
   /** The error is "more at risk than you ticked for", not a git failure. */
   const [riskChanged, setRiskChanged] = useState(false);
+  /**
+   * The error is from the row step (`onDeleted` / `onArchived`), after git was
+   * done or not needed -- not a git failure (#470).
+   */
+  const [rowFailed, setRowFailed] = useState(false);
 
   const taskId = task?.id ?? null;
   const worktreePath = task?.worktreePath ?? '';
@@ -184,6 +197,7 @@ export function ArchiveTaskDialog({
       setAck(false);
       setError(null);
       setRiskChanged(false);
+      setRowFailed(false);
       setBusy(false);
       return;
     }
@@ -249,6 +263,9 @@ export function ArchiveTaskDialog({
     if (!task || busy) return;
     setBusy(true);
     setError(null);
+    setRowFailed(false);
+    /** Whether the git side is over, so a failure from here on is the row's. */
+    let gitDone = false;
     try {
       // An archived task needs no language server, whatever happens to its
       // folder. Stopping is the whole cleanup: PHPantom writes nothing to disk.
@@ -280,10 +297,16 @@ export function ArchiveTaskDialog({
         });
       }
       // Git is done (or was not needed). Only now is it safe to touch the row.
-      if (deleting) (onDeleted ?? onArchived)(task.id);
-      else onArchived(task.id);
+      // Awaited, so a failure here is shown, not swallowed (#470).
+      gitDone = true;
+      if (deleting) await (onDeleted ?? onArchived)(task.id);
+      else await onArchived(task.id);
     } catch (e) {
-      if (e instanceof RiskChangedError) {
+      if (gitDone) {
+        setRiskChanged(false);
+        setRowFailed(true);
+        setError(`Could not ${deleting ? 'delete' : 'archive'} the task: ${messageOf(e)}`);
+      } else if (e instanceof RiskChangedError) {
         // Show what is there now and take the tick away: it was given for
         // less than is now at stake.
         setProbe(fromWorkProbe(e.now, probe.createdBranch));
@@ -573,14 +596,20 @@ export function ArchiveTaskDialog({
           {error && (
             <div className="wt-error">
               <div className="wt-error-head">
-                {riskChanged
-                  ? 'The worktree changed — nothing was removed or archived'
-                  : 'git refused — the task has NOT been archived'}
+                {rowFailed
+                  ? `The task has NOT been ${deleting ? 'deleted' : 'archived'}`
+                  : riskChanged
+                    ? 'The worktree changed — nothing was removed or archived'
+                    : 'git refused — the task has NOT been archived'}
               </div>
               <pre className="wt-error-body">{error}</pre>
               <div className="wt-error-actions">
                 <span className="wt-modal-sub">
-                  Nothing was archived, so you can fix this and try again, or choose “Archive Only”.
+                  {rowFailed
+                    ? removing
+                      ? `The worktree was removed; the task is still here. To try again, choose “${deleting ? 'Delete the Task Only' : 'Archive Only'}”.`
+                      : 'The task is still here, so you can try again.'
+                    : 'Nothing was archived, so you can fix this and try again, or choose “Archive Only”.'}
                 </span>
               </div>
             </div>

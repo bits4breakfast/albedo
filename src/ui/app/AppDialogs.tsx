@@ -3,6 +3,7 @@ import type { Project, Task } from '../../types';
 import { deleteTask } from '../../db';
 import { endTaskEvents } from '../../capture/hookEvents';
 import { newSessionId } from '../../capture/sessionLink';
+import { appendAlbedoLog } from '../../lib/albedoLog';
 import { resolveRequest } from '../requestQueue';
 import type { remoteControlItem } from '../RemoteMark';
 import type { QuickOpenMode } from '../quickOpenModel';
@@ -33,6 +34,9 @@ type Spawn = ReturnType<typeof useSpawnPlan>;
 type Editor = ReturnType<typeof useEditorRequests>;
 type ProjectTabs = ReturnType<typeof useProjectTabs>;
 type Notices = ReturnType<typeof useLaunchNotices>;
+
+/** Under `~/.albedo/logs`: a task that could not be ended, and why (#470). */
+const TASK_END_LOG = 'task-end.jsonl';
 
 /**
  * The frame's dialogs: New Task, Worktree Reconcile, Shortcuts, Go to, Find
@@ -331,19 +335,28 @@ export default function AppDialogs({
           void archive(taskId);
           setArchiveTarget(null);
         }}
-        onDeleted={(taskId) => {
+        onDeleted={async (taskId) => {
           // Same ordering discipline as onArchived: the row only leaves the
           // list once the destructive work has actually completed. The dialog
           // only does the git side, so the task and its captured messages are
           // removed here (see deleteTask).
-          void deleteTask(taskId)
-            .then(() => {
-              forgetResume(taskId);
-              void endTaskEvents(taskId).catch(() => {});
-              setArchiveTarget(null);
-              return refresh();
-            })
-            .catch((e) => console.error('deleteTask failed', e));
+          //
+          // The dialog awaits this: a rejection keeps it open and shows the
+          // message there (#470). It used to reach only the console, and the
+          // dialog just stayed open with nothing said.
+          try {
+            await deleteTask(taskId);
+          } catch (e) {
+            const message = e instanceof Error ? e.message : String(e);
+            console.error('deleteTask failed', e);
+            void appendAlbedoLog(TASK_END_LOG, { taskId, action: 'delete', ok: false, message });
+            throw e;
+          }
+          forgetResume(taskId);
+          void endTaskEvents(taskId).catch(() => {});
+          setArchiveTarget(null);
+          // The task is gone by now: a failed reload is not a failed delete.
+          void refresh().catch((e: unknown) => console.error('refresh after deleteTask failed', e));
         }}
       />
     </PaneErrorBoundary>
