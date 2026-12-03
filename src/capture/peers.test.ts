@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createTestDb, type TestDb } from '../db/testkit';
+import { createTestDb, type TestDb, seedTaskRows } from '../db/testkit';
 
 const harness = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock('@tauri-apps/plugin-sql', () => ({ default: { load: async () => harness.db } }));
@@ -61,6 +61,7 @@ describe('senderTaskOf', () => {
     resetDb();
     __resetSenders();
     db = createTestDb();
+    seedTaskRows(db, 11, 27); // foreign keys are on: the rows below reference these tasks
     harness.db = db;
   });
 

@@ -24,6 +24,9 @@ import {
   USAGE_PRESENCE_JSON_PATH,
 } from '../capture/adapter';
 import { TIMER_RUNS_KEPT } from '../capture/timerRuns';
+// A cycle (reminders imports getDb from here); both sides use the other only
+// inside functions, never while the module loads.
+import { deleteRemindersOfTask } from './reminders';
 
 const DB_URL = 'sqlite:albedo.db';
 
@@ -390,21 +393,49 @@ export async function setTaskSummary(id: number, summary: string | null): Promis
  * unheld, so it is not re-captured; it can be brought back from History,
  * which reads Claude Code's file again from byte 0.
  *
+ * ### Its reminders go too
+ *
+ * Those set on it are deleted (#470, the owner's decision). Another task's
+ * reminder whose card it showed is kept, without that card
+ * (see deleteRemindersOfTask). Archiving keeps them all.
+ *
  * ### Order matters
  *
- * Foreign keys are NOT enforced (tauri-plugin-sql never issues
- * `PRAGMA foreign_keys = ON`), and there is no transaction here (the plugin
- * runs on a connection pool -- see insertMessages). Messages go FIRST, so a
- * failure between statements leaves the task present with fewer messages --
- * visible and retryable -- rather than a task row gone with its rows pointing
- * at nothing.
+ * Foreign keys ARE enforced: sqlx turns `foreign_keys` on for every
+ * connection it opens (sqlx-sqlite 0.8 `SqliteConnectOptions::new`), and
+ * tauri-plugin-sql connects through it. So every row referencing the task
+ * (see {@link TASK_REFERENCES}) must be gone before the task row, or the
+ * DELETE fails with "FOREIGN KEY constraint failed" -- which is what #470
+ * was: a task with a reminder could not be deleted.
+ *
+ * There is no transaction here (the plugin runs on a connection pool -- see
+ * insertMessages). Messages go FIRST, so a failure between statements leaves
+ * the task present with fewer messages -- visible and retryable -- rather
+ * than a task row gone with its rows pointing at nothing.
  */
 export async function deleteTask(id: number): Promise<void> {
-  await purgeTaskHistory(id);
+  // Every row that references tasks(id) goes before the task row, or the
+  // DELETE fails on a foreign key. TASK_REFERENCES lists them, and a test
+  // fails when the schema gains one that is not in it.
+  await purgeTaskHistory(id); // messages, comments, previews
+  await deleteRemindersOfTask(id); // reminders.task_id, reminders.card_task_id
   const db = await getDb();
   await db.execute(`DELETE FROM tasks WHERE id = $1`, [id]);
   emitTasksChanged();
 }
+
+/**
+ * Every column that references `tasks(id)`, as `table.column`, each removed by
+ * {@link deleteTask} before the task row. A test reads the schema's foreign
+ * keys and fails when one is missing from here (#470).
+ */
+export const TASK_REFERENCES: readonly string[] = [
+  'messages.task_id',
+  'comments.task_id',
+  'previews.task_id',
+  'reminders.task_id',
+  'reminders.card_task_id',
+];
 
 /**
  * Remove Albedo's copy of a task's conversation and the watcher's record of

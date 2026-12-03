@@ -21,6 +21,7 @@ import WhatsNewDialog from '../WhatsNewDialog';
 import WorktreeReconcile from '../WorktreeReconcile';
 import type useTasks from '../useTasks';
 import PaneErrorBoundary from './PaneErrorBoundary';
+import { deleteFromDialog } from './deleteFromDialog';
 import type useDialogs from './useDialogs';
 import type useEditorRequests from './useEditorRequests';
 import type useLaunchNotices from './useLaunchNotices';
@@ -331,20 +332,18 @@ export default function AppDialogs({
           void archive(taskId);
           setArchiveTarget(null);
         }}
-        onDeleted={(taskId) => {
-          // Same ordering discipline as onArchived: the row only leaves the
-          // list once the destructive work has actually completed. The dialog
-          // only does the git side, so the task and its captured messages are
-          // removed here (see deleteTask).
-          void deleteTask(taskId)
-            .then(() => {
-              forgetResume(taskId);
-              void endTaskEvents(taskId).catch(() => {});
-              setArchiveTarget(null);
-              return refresh();
-            })
-            .catch((e) => console.error('deleteTask failed', e));
-        }}
+        // Same ordering discipline as onArchived: the row only leaves the list
+        // once the destructive work has actually completed. The dialog only
+        // does the git side, so the task, its captured messages and its
+        // reminders are removed here (see deleteTask). The dialog awaits this,
+        // so a failure shows there (#470).
+        onDeleted={deleteFromDialog({
+          deleteTask,
+          forgetResume,
+          endTaskEvents,
+          close: () => setArchiveTarget(null),
+          refresh,
+        })}
       />
     </PaneErrorBoundary>
     </>
