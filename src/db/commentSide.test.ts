@@ -55,12 +55,18 @@ describe('the side column (v20)', () => {
   it('a row written before v20 reads as on the file now', () => {
     // The schema as it was at v19, a row as v15's INSERT wrote it, then v20.
     const raw = new BetterSqlite3(':memory:');
-    raw.pragma('foreign_keys = OFF'); // as the shipped driver (testkit.ts)
+    raw.pragma('foreign_keys = ON'); // as the shipped driver (testkit.ts)
     raw.exec(schemaSql);
     const all = migrationsInOrder();
     const v20 = all.findIndex((m) => m.name.includes('0020_comment_side'));
     expect(v20).toBeGreaterThan(0);
     for (const m of all.slice(0, v20)) raw.exec(m.sql);
+    raw
+      .prepare(
+        `INSERT INTO tasks (id, title, repo_path, base_branch, branch, worktree_path, status, created_at)
+         VALUES (1, 't', '/r', 'main', 'b', '/wt', 'idle', 0)`,
+      )
+      .run();
     raw
       .prepare(
         `INSERT INTO comments (task_id, path, line_start, line_end, anchor_text, body, created_at, updated_at, github, reply_to)

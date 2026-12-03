@@ -3,9 +3,11 @@
  * `sessions.jsonl` and `pr-ready.jsonl` (which still carry their own copy of
  * this; new logs use this one).
  *
- * Never throws and never waits: a log that cannot be written must not fail
- * the action it records. The caller's console line is the record when the
- * file cannot be written; the folder is looked for again on the next line.
+ * The returned promise never rejects, so a log that cannot be written cannot
+ * fail the action it records; callers that should not wait for the write
+ * leave it un-awaited (`void appendAlbedoLog(...)`). When the file cannot be
+ * written the caller's console line is the only record, and the folder is
+ * looked for again on the next call.
  */
 
 import { homeDir } from '@tauri-apps/api/path';

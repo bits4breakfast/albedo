@@ -4,7 +4,7 @@
  * snooze, and where the card goes (the task it was set on, or a new one).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTestDb, type TestDb } from '../db/testkit';
+import { createTestDb, seedProjectRows, type TestDb } from '../db/testkit';
 
 const harness = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock('@tauri-apps/plugin-sql', () => ({
@@ -36,6 +36,7 @@ const SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 beforeEach(() => {
   resetDb();
   db = createTestDb();
+  seedProjectRows(db, 7); // foreign keys are on: the tasks below name project 7
   harness.db = db;
   restoreGit = setGitRunner(async (args) => {
     if (args[0] === 'rev-parse') return { code: 0, stdout: `${SHA}\n`, stderr: '' };
@@ -173,10 +174,10 @@ describe('firing', () => {
   });
 
   it('snooze takes the card away and brings it back to the same task, once', async () => {
-    // The task it was set on is gone, so it came back in a new task the first time.
+    // The task it was set on is archived, so it came back in a new task the first time.
     const t = await task();
     const r = await createReminder({ taskId: t.id, text: 'retry', dueAt: T0, createdBy: 'user' });
-    await deleteTask(t.id);
+    await archiveTask(t.id);
     const d = deps();
     await checkReminders(T0, d, () => {});
     const card = (await getReminder(r.id))!.cardTaskId!;
@@ -244,13 +245,14 @@ describe('where the card goes', () => {
     expect((await getReminder(r.id))!.cardTaskId).toBe(seen[0]);
   });
 
-  it('a deleted task: a new task too', async () => {
+  it('a deleted task: its reminders are deleted with it, and nothing fires (#470)', async () => {
     const t = await task();
     const r = await createReminder({ taskId: t.id, text: 'check', dueAt: T0, createdBy: 'user' });
     await deleteTask(t.id);
+    expect(await getReminder(r.id)).toBeNull();
     const d = deps();
-    await checkReminders(T0, d, () => {});
-    expect(d.opened.map((x) => x.id)).toEqual([r.id]);
+    expect(await checkReminders(T0, d, () => {})).toBe(0);
+    expect(d.opened).toEqual([]);
   });
 
   it('an open task whose session can no longer be resumed: a new task', async () => {

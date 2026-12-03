@@ -168,9 +168,11 @@ export function ArchiveTaskDialog({
   const [riskChanged, setRiskChanged] = useState(false);
   /**
    * The error is from the row step (`onDeleted` / `onArchived`), after git was
-   * done or not needed -- not a git failure (#470).
+   * done or not needed -- not a git failure (#470). Records whether that
+   * attempt had removed the worktree, as it happened: the mode may change
+   * afterwards and must not rewrite what the message says was done.
    */
-  const [rowFailed, setRowFailed] = useState(false);
+  const [rowFailed, setRowFailed] = useState<{ worktreeRemoved: boolean } | null>(null);
 
   const taskId = task?.id ?? null;
   const worktreePath = task?.worktreePath ?? '';
@@ -197,7 +199,7 @@ export function ArchiveTaskDialog({
       setAck(false);
       setError(null);
       setRiskChanged(false);
-      setRowFailed(false);
+      setRowFailed(null);
       setBusy(false);
       return;
     }
@@ -263,9 +265,10 @@ export function ArchiveTaskDialog({
     if (!task || busy) return;
     setBusy(true);
     setError(null);
-    setRowFailed(false);
+    setRowFailed(null);
     /** Whether the git side is over, so a failure from here on is the row's. */
     let gitDone = false;
+    let worktreeRemoved = false;
     try {
       // An archived task needs no language server, whatever happens to its
       // folder. Stopping is the whole cleanup: PHPantom writes nothing to disk.
@@ -295,6 +298,7 @@ export function ArchiveTaskDialog({
             baseBranch: task.baseBranch || null,
           },
         });
+        worktreeRemoved = true;
       }
       // Git is done (or was not needed). Only now is it safe to touch the row.
       // Awaited, so a failure here is shown, not swallowed (#470).
@@ -304,7 +308,9 @@ export function ArchiveTaskDialog({
     } catch (e) {
       if (gitDone) {
         setRiskChanged(false);
-        setRowFailed(true);
+        setRowFailed({ worktreeRemoved });
+        // The worktree is gone: a retry must not run git on it again.
+        if (worktreeRemoved) setMode('keep-worktree');
         setError(`Could not ${deleting ? 'delete' : 'archive'} the task: ${messageOf(e)}`);
       } else if (e instanceof RiskChangedError) {
         // Show what is there now and take the tick away: it was given for
@@ -574,7 +580,7 @@ export function ArchiveTaskDialog({
           {deleting && (
             <div className="wt-notice" data-tone="unmerged">
               <strong>The task is removed from Albedo and cannot be brought back.</strong> Its
-              title, branch and status are gone.{' '}
+              title, branch, status and reminders are gone.{' '}
               <strong>Its conversation is removed from Albedo too</strong> — it will no longer be
               searchable here. Claude Code's own transcript file is not touched. Use Archive
               instead to keep the history.
@@ -606,8 +612,8 @@ export function ArchiveTaskDialog({
               <div className="wt-error-actions">
                 <span className="wt-modal-sub">
                   {rowFailed
-                    ? removing
-                      ? `The worktree was removed; the task is still here. To try again, choose “${deleting ? 'Delete the Task Only' : 'Archive Only'}”.`
+                    ? rowFailed.worktreeRemoved
+                      ? `The worktree was removed; the task is still here. “${deleting ? 'Delete the Task Only' : 'Archive Only'}” is now selected, so trying again runs no git.`
                       : 'The task is still here, so you can try again.'
                     : 'Nothing was archived, so you can fix this and try again, or choose “Archive Only”.'}
                 </span>

@@ -187,6 +187,18 @@ export async function deleteReminder(id: number): Promise<void> {
   changed();
 }
 
+/**
+ * Delete every reminder a task holds: those set on it and those whose card it
+ * shows. Only for deleting the task itself (deleteTask), by the owner's
+ * decision (#470): both columns reference `tasks(id)`, and foreign keys are
+ * enforced, so the task row cannot go while one remains. Archive keeps them.
+ */
+export async function deleteRemindersOfTask(taskId: number): Promise<void> {
+  const db = await getDb();
+  const res = await db.execute(`DELETE FROM reminders WHERE task_id = $1 OR card_task_id = $1`, [taskId]);
+  if (res.rowsAffected > 0) changed();
+}
+
 // ---------------------------------------------------------------------------
 // Reads
 // ---------------------------------------------------------------------------

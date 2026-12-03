@@ -109,7 +109,7 @@ describe('ArchiveTaskDialog when the delete itself fails', () => {
       filesError: null,
       aheadError: null,
     });
-    const onDeleted = vi.fn(async () => {
+    const onDeleted = vi.fn(async (): Promise<void> => {
       throw new Error('database is locked');
     });
     render(<Shell onDeleted={onDeleted} />);
@@ -119,7 +119,17 @@ describe('ArchiveTaskDialog when the delete itself fails', () => {
     expect(await screen.findByText('Could not delete the task: database is locked')).toBeTruthy();
     expect(removeWorktree).toHaveBeenCalledOnce();
     expect(
-      screen.getByText('The worktree was removed; the task is still here. To try again, choose “Delete the Task Only”.'),
+      screen.getByText(
+        'The worktree was removed; the task is still here. “Delete the Task Only” is now selected, so trying again runs no git.',
+      ),
     ).toBeTruthy();
+    expect((screen.getByRole('radio', { name: /Delete the Task Only/ }) as HTMLInputElement).checked).toBe(true);
+
+    // The retry deletes only the task: git is not run on the removed worktree again.
+    onDeleted.mockImplementationOnce(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Task Only' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(removeWorktree).toHaveBeenCalledOnce();
+    expect(onDeleted).toHaveBeenCalledTimes(2);
   });
 });
