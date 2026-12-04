@@ -118,6 +118,8 @@ describe('fetchPrStatus', () => {
     // The branch raw (-f): -F would make a branch named "193" a number.
     expect(args[args.indexOf('branch=feat/x') - 1]).toBe('-f');
     expect(field(args, 'query')).toContain('reviewThreads(first: 100) { totalCount nodes { isResolved } }');
+    // The CI evidence on the head branch (#475), raw like the branch.
+    expect(args[args.indexOf('headWorkflows=feat/x:.github/workflows') - 1]).toBe('-f');
   });
 
   it('a branch whose name is a number is still a branch (#278)', async () => {
