@@ -27,6 +27,7 @@ const {
   setDraftReadyForTests,
   MAX_RECORDS,
   NO_CHECKS_HOLD_MS,
+  useDraftReady,
   noChecksHeld,
   noteNoChecks,
 } = await import('./draftReady');
@@ -56,6 +57,8 @@ const pr = (over: Partial<PrStatus> = {}): PrStatus => ({
   author: 'me', crossRepository: false, ...over,
 });
 const READY: ReviewGate = { kind: 'ready', total: 2 };
+/** The repository shows no sign of CI (#475). */
+const NO_CI = { workflows: false, baseChecks: false, requiredChecks: [] as string[] };
 const STALE: ReviewGate = { kind: 'stale', commitsSince: 1 };
 /** A record bound to PR #12. */
 const rec = (escape = false, done: number[] = []) => ({ at: 1, escape, done, pr: 12 });
@@ -96,14 +99,14 @@ describe('draftStep', () => {
   });
 
   it('no checks count as passing only once they have held (#475)', () => {
-    const none = pr({ checks: { kind: 'none' } });
+    const none = pr({ checks: { kind: 'none' }, ciEvidence: NO_CI });
     expect(draftStep(rec(), none, READY, 'me', true)).toBe('ready');
     expect(draftStep(rec(), none, null, 'me', true)).toBe('gate');
     expect(draftStep(rec(true), none, null, 'me', true)).toBe('ready');
     // Not held yet: waits.
     expect(draftStep(rec(), none, READY, 'me', false)).toBe('checks');
     // Only skipped checks: CI exists and is waiting for something -- not "no checks".
-    const skipped = pr({ checks: { kind: 'none' }, lines: [{ name: 'ci', bucket: 'skipped', url: null }] });
+    const skipped = pr({ checks: { kind: 'none' }, ciEvidence: NO_CI, lines: [{ name: 'ci', bucket: 'skipped', url: null }] });
     expect(draftStep(rec(), skipped, READY, 'me', true)).toBe('checks');
     // Running or failing checks are never "no checks".
     expect(draftStep(rec(), pr({ checks: { kind: 'pending', pending: 1, total: 1 } }), READY, 'me', true)).toBe('checks');
@@ -113,6 +116,16 @@ describe('draftStep', () => {
     expect(draftStep(rec(), { ...none, crossRepository: true }, READY, 'me', true)).toBeNull();
     expect(draftStep(rec(), none, STALE, 'me', true)).toBeNull();
     expect(draftStep(rec(false, [12]), none, READY, 'me', true)).toBeNull();
+    // Any sign of CI, or evidence not read: zero checks never count.
+    for (const ciEvidence of [
+      { ...NO_CI, workflows: true },
+      { ...NO_CI, baseChecks: true },
+      { ...NO_CI, requiredChecks: ['ci/build'] },
+      null,
+      undefined,
+    ]) {
+      expect(draftStep(rec(), { ...none, ciEvidence }, READY, 'me', true)).toBe('checks');
+    }
   });
 
   it('only yours, from this repository', () => {
@@ -124,7 +137,7 @@ describe('draftStep', () => {
 });
 
 describe('no checks held (#475)', () => {
-  const none = pr({ checks: { kind: 'none' } });
+  const none = pr({ checks: { kind: 'none' }, ciEvidence: NO_CI });
 
   it('starts at the first sighting and keeps it while zero checks hold at that head', () => {
     const seen = noteNoChecks(undefined, none, 1_000);
@@ -136,14 +149,17 @@ describe('no checks held (#475)', () => {
 
   it('starts over on a new head or PR, and ends when a check appears or the head is unknown', () => {
     const seen = noteNoChecks(undefined, none, 1_000)!;
-    expect(noteNoChecks(seen, pr({ checks: { kind: 'none' }, headSha: 'def' }), 9_000)).toEqual({ pr: 12, head: 'def', since: 9_000 });
-    expect(noteNoChecks(seen, pr({ checks: { kind: 'none' }, number: 13 }), 9_000)).toEqual({ pr: 13, head: 'abc', since: 9_000 });
+    expect(noteNoChecks(seen, { ...none, headSha: 'def' }, 9_000)).toEqual({ pr: 12, head: 'def', since: 9_000 });
+    expect(noteNoChecks(seen, { ...none, number: 13 }, 9_000)).toEqual({ pr: 13, head: 'abc', since: 9_000 });
     expect(noteNoChecks(seen, pr({ checks: { kind: 'pending', pending: 1, total: 1 } }), 9_000)).toBeNull();
-    expect(noteNoChecks(seen, pr({ checks: { kind: 'none' }, headSha: '' }), 9_000)).toBeNull();
+    expect(noteNoChecks(seen, { ...none, headSha: '' }, 9_000)).toBeNull();
+    expect(noteNoChecks(seen, { ...none, state: 'open' }, 9_000)).toBeNull();
+    expect(noteNoChecks(seen, { ...none, ciEvidence: { ...NO_CI, workflows: true } }, 9_000)).toBeNull();
     expect(noteNoChecks(seen, null, 9_000)).toBeNull();
     // An answer at another head, or with checks, never proves it held.
     const late = 1_000 + NO_CHECKS_HOLD_MS;
-    expect(noChecksHeld(seen, pr({ checks: { kind: 'none' }, headSha: 'def' }), late)).toBe(false);
+    expect(noChecksHeld(seen, { ...none, headSha: 'def' }, late)).toBe(false);
+    expect(noChecksHeld(seen, { ...none, ciEvidence: null }, late)).toBe(false);
     expect(noChecksHeld(seen, pr(), late)).toBe(false);
     expect(noChecksHeld(seen, none, undefined)).toBe(false);
   });
@@ -359,7 +375,7 @@ describe('checkDraft: no checks at all (#475)', () => {
     id: 22, title: 't', kind: 'work', status: 'idle', repoPath: '/r', worktreePath: '/wt', branch: 'feat', baseBranch: 'main',
     reviewUrl: null, lastActivityAt: 1,
   } as const;
-  const none = (over: Partial<PrStatus> = {}) => pr({ checks: { kind: 'none' }, ...over });
+  const none = (over: Partial<PrStatus> = {}) => pr({ checks: { kind: 'none' }, ciEvidence: NO_CI, ...over });
   let t = 0;
   /** What GitHub says now: every ask, the forced one included, reads it. */
   let github: PrStatus | null = null;
@@ -405,7 +421,15 @@ describe('checkDraft: no checks at all (#475)', () => {
     expect(marked).toEqual([12]);
     expect(console.info).toHaveBeenCalledWith(expect.stringContaining('PR #12 (no checks since'));
     await vi.waitFor(() => expect(logged.join('')).toContain('"noChecksSince":"'));
-    expect(JSON.parse(logged[0]!)).toMatchObject({ taskId: 22, pr: 12, ok: true, noChecksSince: new Date(1_000_000).toISOString() });
+    expect(JSON.parse(logged[0]!)).toMatchObject({
+      taskId: 22,
+      pr: 12,
+      ok: true,
+      noChecksSince: new Date(1_000_000).toISOString(),
+      head: 'abc',
+      provedAt: new Date(1_000_000 + NO_CHECKS_HOLD_MS).toISOString(),
+      ciEvidence: NO_CI,
+    });
   });
 
   it('not on zero checks right after the push, nor once a new push starts the wait over', async () => {
@@ -466,6 +490,25 @@ describe('checkDraft: no checks at all (#475)', () => {
     expect(marked).toEqual([]);
   });
 
+  it.each([
+    ['workflows in the repository', { ciEvidence: { ...NO_CI, workflows: true } }],
+    ['checks on the base branch tip', { ciEvidence: { ...NO_CI, baseChecks: true } }],
+    ['a required status check on the base', { ciEvidence: { ...NO_CI, requiredChecks: ['ci/build'] } }],
+    ['evidence that could not be read', { ciEvidence: null }],
+  ] as Array<[string, Partial<PrStatus>]>)('never with %s, however long zero checks hold', async (_why, over) => {
+    notePrRequested(task.id, true);
+    const marked = seams();
+    await poll(none(over));
+    await checkDraft(task);
+    for (let i = 0; i < 3; i++) {
+      t += NO_CHECKS_HOLD_MS;
+      await poll(none(over));
+      await checkDraft(task);
+    }
+    expect(marked).toEqual([]);
+    expect(draftRecordOf(task.id)).toMatchObject({ pr: 12, done: [] });
+  });
+
   it('a failed ask never proves it, and is not repeated on every look', async () => {
     notePrRequested(task.id, true);
     const marked = seams();
@@ -485,6 +528,73 @@ describe('checkDraft: no checks at all (#475)', () => {
     await poll(none());
     await checkDraft(task);
     expect(marked).toEqual([12]);
+  });
+});
+
+describe('useDraftReady (#475)', () => {
+  const task = {
+    id: 23, title: 't', kind: 'work', status: 'idle', repoPath: '/r', worktreePath: '/wt', branch: 'feat', baseBranch: 'main',
+    reviewUrl: null, lastActivityAt: 1,
+  } as const;
+  let t = 0;
+  let github: PrStatus | null = null;
+  let marked: number[] = [];
+
+  beforeEach(() => {
+    t = 2_000_000;
+    marked = [];
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    setPrFetcherForTests(async () => github, () => t);
+    setDraftReadyForTests(async (p) => (marked.push(p.number), { ok: true }), async () => READY, {
+      head: () => 'abc',
+      viewer: async () => 'me',
+      now: () => t,
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    setPrFetcherForTests(async () => null, () => Date.now());
+  });
+
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  it('looks again on its own as zero checks come due: no other answer needed', async () => {
+    const { renderHook } = await import('@testing-library/react');
+    notePrRequested(task.id, true);
+    github = pr({ checks: { kind: 'none' }, ciEvidence: NO_CI });
+    await refreshPrStatus(task, { force: true });
+    const { unmount } = renderHook(() => useDraftReady([task]));
+    await settle();
+    expect(marked).toEqual([]);
+    // Time passes and nothing polls this PR: the 30 s look asks once, and marks it.
+    t += NO_CHECKS_HOLD_MS;
+    vi.advanceTimersByTime(30_000);
+    await settle();
+    expect(marked).toEqual([12]);
+    unmount();
+  });
+
+  it('a draft marked ready by hand retires the record, and the looks stop', async () => {
+    const { renderHook } = await import('@testing-library/react');
+    notePrRequested(task.id, true);
+    github = pr({ checks: { kind: 'none' }, ciEvidence: NO_CI });
+    await refreshPrStatus(task, { force: true });
+    const { unmount } = renderHook(() => useDraftReady([task]));
+    await settle();
+    github = pr({ state: 'open', checks: { kind: 'none' }, ciEvidence: NO_CI });
+    await refreshPrStatus(task, { force: true });
+    await settle();
+    expect(draftRecordOf(task.id)).toMatchObject({ pr: 12, retired: true });
+    // Back to a draft: still never touched.
+    github = pr({ checks: { kind: 'none' }, ciEvidence: NO_CI });
+    await refreshPrStatus(task, { force: true });
+    t += NO_CHECKS_HOLD_MS;
+    vi.advanceTimersByTime(30_000);
+    await settle();
+    expect(marked).toEqual([]);
+    unmount();
   });
 });
 

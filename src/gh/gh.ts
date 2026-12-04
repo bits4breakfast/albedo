@@ -13,7 +13,7 @@
 
 import type { Task } from '../types';
 import { withoutAnthropicKeys } from '../lib/spawnEnv';
-import { parsePrGraphql, PR_QUERY, type PrStatus } from './prStatus';
+import { headWorkflowsExpression, parsePrGraphql, PR_QUERY, type PrStatus } from './prStatus';
 import { prLookupBranch } from './prBranch';
 import {
   parseAnnotations,
@@ -205,6 +205,8 @@ export async function fetchPrAnswer(
     'repo={repo}',
     '-f',
     `branch=${branch}`,
+    '-f',
+    `headWorkflows=${headWorkflowsExpression(branch)}`,
     '-f',
     `query=${PR_QUERY}`,
   ];

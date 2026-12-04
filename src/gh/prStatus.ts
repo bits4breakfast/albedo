@@ -123,6 +123,31 @@ export interface PrStatus {
    * the last known counts then, so a group never flickers on a gap.
    */
   reviewThreads?: ReviewThreads | null;
+  /**
+   * What the same answer says about whether the repository runs CI at all
+   * (#475). Null when any part of it was not read; undefined when not asked
+   * (a hand-built status). Either counts as "it does": see {@link mayHaveCi}.
+   */
+  ciEvidence?: CiEvidence | null;
+}
+
+/**
+ * Signs that a repository runs CI, read with the PR (#475), so zero checks on
+ * a draft are never taken for "no CI" while CI exists but has not reported
+ * (a workflow queued with no job yet, an outside CI with a backlog).
+ */
+export interface CiEvidence {
+  /** `.github/workflows` exists on the default branch or on the PR's head branch. */
+  workflows: boolean;
+  /** The tip of the PR's base branch has check runs or statuses, in any state. */
+  baseChecks: boolean;
+  /** Status checks the base branch's protection requires (`refUpdateRule`). */
+  requiredChecks: string[];
+}
+
+/** Whether the repository may run CI: any sign of it, or not known. */
+export function mayHaveCi(e: CiEvidence | null | undefined): boolean {
+  return !e || e.workflows || e.baseChecks || e.requiredChecks.length > 0;
 }
 
 export interface ReviewThreads {
@@ -393,13 +418,23 @@ export function parsePrView(stdout: string): PrStatus | null {
  * `first: 10` PRs for the branch, newest first (gh asks for 30: a task's
  * branch has one or two). Threads: the first 100, which is the count shown;
  * `totalCount` is exact, the unresolved count is of those 100.
+ *
+ * Also the evidence that the repository runs CI (#475, {@link CiEvidence}):
+ * `.github/workflows` on the default and head branches, the base tip's
+ * rollup, the base's required status checks. Still one request, cost 1
+ * (measured). `object(expression:)` answers null for a missing path; a
+ * Commit's `file(path:)` would fail the whole request instead (measured),
+ * so it is not used.
  */
-export const PR_QUERY = `query PrForBranch($owner: String!, $repo: String!, $branch: String!) {
+export const PR_QUERY = `query PrForBranch($owner: String!, $repo: String!, $branch: String!, $headWorkflows: String!) {
   repository(owner: $owner, name: $repo) {
+    defaultWorkflows: object(expression: "HEAD:.github/workflows") { __typename }
+    headWorkflows: object(expression: $headWorkflows) { __typename }
     pullRequests(headRefName: $branch, first: 10, orderBy: { field: CREATED_AT, direction: DESC }) {
       nodes {
         number url state isDraft title reviewDecision mergedAt headRefName baseRefName headRefOid isCrossRepository
         mergeable mergeStateStatus mergeCommit { oid }
+        baseRef { refUpdateRule { requiredStatusCheckContexts } target { ... on Commit { statusCheckRollup { state } } } }
         author { __typename login }
         commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
           __typename
@@ -443,6 +478,34 @@ function rollupOf(commits: unknown): RawRollupEntry[] {
   });
 }
 
+/** The variable {@link PR_QUERY} reads `.github/workflows` on the head branch through. */
+export function headWorkflowsExpression(branch: string): string {
+  return `${branch}:.github/workflows`;
+}
+
+/**
+ * {@link CiEvidence} from the answer, or null when any part is missing: a
+ * missing path answers null without an error (measured), so an absent key,
+ * not a null, is what "not read" looks like. No base branch: not read.
+ */
+export function ciEvidenceOf(repo: Record<string, unknown>, node: Record<string, unknown>): CiEvidence | null {
+  if (!('defaultWorkflows' in repo) || !('headWorkflows' in repo)) return null;
+  const baseRef = obj(node.baseRef);
+  const target = obj(baseRef?.target);
+  if (!baseRef || !target || !('statusCheckRollup' in target) || !('refUpdateRule' in baseRef)) return null;
+  let requiredChecks: string[] = [];
+  if (baseRef.refUpdateRule !== null) {
+    const contexts = obj(baseRef.refUpdateRule)?.requiredStatusCheckContexts;
+    if (contexts !== null && !Array.isArray(contexts)) return null;
+    requiredChecks = (contexts ?? []).filter((c): c is string => typeof c === 'string' && c !== '');
+  }
+  return {
+    workflows: repo.defaultWorkflows != null || repo.headWorkflows != null,
+    baseChecks: target.statusCheckRollup != null,
+    requiredChecks,
+  };
+}
+
 /** Total and unresolved, or null when GitHub did not say. Exported for tests. */
 export function threadsOf(v: unknown): ReviewThreads | null {
   const t = obj(v);
@@ -483,6 +546,7 @@ export function parsePrGraphql(stdout: string, branch: string): PrStatus | null 
   if (pr.state === 'merged') pr.mergeCommit = str(obj(node.mergeCommit)?.oid);
   // Threads matter while the PR is up for review; after that, nothing reads them.
   pr.reviewThreads = pr.state === 'open' || pr.state === 'draft' ? threadsOf(node.reviewThreads) : null;
+  pr.ciEvidence = repo ? ciEvidenceOf(repo, node) : null;
   return pr;
 }
 

@@ -26,12 +26,19 @@
  * one forced read of the PR just before it.
  *
  * No checks at all counts as passing (#475, the owner's decision): a repo
- * with no CI. But GitHub reports zero checks for a while after a push, until
- * the workflows register, so a zero is believed only once it has held: an
- * answer asked at least {@link NO_CHECKS_HOLD_MS} after Albedo first saw zero
- * checks at that head must still say zero (see {@link noChecksHeld}). Any
- * check appearing, or a new head, starts it over. A PR whose only checks were
- * skipped is not "no checks" -- its CI exists and waits for something.
+ * with no CI. Two conditions, both required:
+ *  - No sign of CI in the repository, read in the same answer as the PR
+ *    (`ciEvidence`, prStatus.ts): no `.github/workflows` on the default or
+ *    head branch, no check or status on the base branch's tip, no required
+ *    status check on the base. Zero checks alone cannot tell "no CI" from "CI
+ *    not reported yet": the rollup holds check runs and statuses, never
+ *    suites, so a workflow queued with no job yet shows nothing for as long
+ *    as it waits. Any sign, or evidence not fully read, and zero checks keep
+ *    the draft a draft, as before #475.
+ *  - Zero has held: an answer asked at least {@link NO_CHECKS_HOLD_MS} after
+ *    Albedo first saw zero checks at that head must still say zero (see
+ *    {@link noChecksHeld}). Any check appearing, or a new head, starts it over.
+ * A PR whose only checks were skipped is not "no checks" -- its CI exists.
  */
 
 import { useEffect, useRef } from 'react';
@@ -44,7 +51,7 @@ import { freshGate, gatePasses, type GateTask, type ReviewGate } from '../guide/
 import { guideStoreVersion, lastReadOf, useGuideReviewedVersion } from '../guide/store';
 import { loadViewerLogin, markPrReady } from './gh';
 import { getPrStatus, prAnsweredAt, refreshPrStatus, subscribePrStatus } from './prStore';
-import type { PrStatus } from './prStatus';
+import { mayHaveCi, type CiEvidence, type PrStatus } from './prStatus';
 
 /** What is remembered per task. */
 export interface DraftRecord {
@@ -117,13 +124,18 @@ export function notePrRequested(taskId: number, escape: boolean, now = Date.now(
 
 /**
  * The record with what gh now says applied (#464 review). Pure.
- *  - Bound already: as it is -- a record never moves to another PR.
+ *  - Bound already: as it is -- a record never moves to another PR -- or
+ *    retired once that PR is no longer a draft (marked ready by hand).
  *  - Not bound, a PR seen within the window: bound to it; retired at once
  *    when it is not a draft (Claude opened it ready, or it was another PR).
  *  - Not bound, the window over: retired.
  */
 export function bindRecord(rec: DraftRecord, pr: PrStatus | null | undefined, now: number): DraftRecord {
-  if (rec.retired || rec.pr !== undefined) return rec;
+  if (rec.retired) return rec;
+  if (rec.pr !== undefined) {
+    // Its PR left draft without Albedo (ready by hand, merged, closed): over.
+    return pr && pr.number === rec.pr && pr.state !== 'draft' ? { ...rec, retired: true } : rec;
+  }
   if (now - rec.at > BIND_WINDOW_MS) return { ...rec, retired: true };
   if (!pr) return rec;
   if (pr.state !== 'draft') return { ...rec, pr: pr.number, retired: true, done: [...rec.done, pr.number] };
@@ -149,11 +161,11 @@ function syncRecord(taskId: number, pr: PrStatus | null | undefined, now = Date.
 // ---------------------------------------------------------------------------
 
 /**
- * How long zero checks must hold at one head before they mean "no CI".
- * GitHub Actions registers a push's check suites within seconds, queued ones
- * included, and an outside CI posts its pending status when the build is
- * queued; three minutes is well past both, and costs a repo with no CI only
- * that wait.
+ * How long zero checks must hold at one head, in a repository with no sign of
+ * CI, before they mean "no CI". The sign is the real test (see the top of
+ * this file); the wait covers what it cannot see, such as a CI wired up
+ * outside the repository that has never reported on the base yet. Three
+ * minutes costs a repo with no CI only that wait.
  */
 export const NO_CHECKS_HOLD_MS = 3 * 60_000;
 
@@ -167,9 +179,12 @@ export interface NoChecksSeen {
   since: number;
 }
 
-/** GitHub reports no check at all on the PR's head: not even a skipped one. */
+/**
+ * GitHub reports no check run or status at all on the PR's head, not even a
+ * skipped one, and the repository shows no sign of CI ({@link mayHaveCi}).
+ */
 export function hasNoChecks(pr: PrStatus): boolean {
-  return pr.checks.kind === 'none' && pr.lines.length === 0;
+  return pr.checks.kind === 'none' && pr.lines.length === 0 && !mayHaveCi(pr.ciEvidence);
 }
 
 /**
@@ -179,7 +194,7 @@ export function hasNoChecks(pr: PrStatus): boolean {
  * not known). Pure.
  */
 export function noteNoChecks(seen: NoChecksSeen | undefined, pr: PrStatus | null | undefined, now: number): NoChecksSeen | null {
-  if (!pr || !pr.headSha || !hasNoChecks(pr)) return null;
+  if (!pr || pr.state !== 'draft' || !pr.headSha || !hasNoChecks(pr)) return null;
   if (seen && seen.pr === pr.number && seen.head === pr.headSha) return seen;
   return { pr: pr.number, head: pr.headSha, since: now };
 }
@@ -316,6 +331,10 @@ interface ReadyLogEntry {
   message?: string;
   /** Marked with no checks at all (#475): zero checks first seen then (ISO), and still zero. */
   noChecksSince?: string;
+  /** With noChecksSince: the head, when the answer proving it was asked (ISO), and the evidence of no CI it carried. */
+  head?: string;
+  provedAt?: string;
+  ciEvidence?: CiEvidence;
 }
 
 function logReady(entry: ReadyLogEntry): void {
@@ -382,7 +401,8 @@ export async function checkDraft(task: GateTask & Pick<Task, 'title'>): Promise<
     const prNow = getPrStatus(task.id);
     const recNow = syncRecord(task.id, prNow);
     const seenNow = sightNoChecks(task.id, prNow, clock());
-    const noChecks = due && noChecksHeld(seenNow, prNow, prAnsweredAt(task.id));
+    const proved = prAnsweredAt(task.id);
+    const noChecks = due && noChecksHeld(seenNow, prNow, proved);
     if (!pr || !prNow || prNow.number !== pr.number || prNow.headSha !== pr.headSha) return;
     step = draftStep(recNow, prNow, gate, viewer, noChecks);
     if (step !== 'ready' || !recNow) return;
@@ -399,7 +419,14 @@ export async function checkDraft(task: GateTask & Pick<Task, 'title'>): Promise<
       escape: recNow.escape,
       ok: out.ok,
       ...(out.ok ? {} : { message: out.message }),
-      ...(noChecks && seenNow ? { noChecksSince: new Date(seenNow.since).toISOString() } : {}),
+      ...(noChecks && seenNow && proved !== undefined && prNow.ciEvidence
+        ? {
+            noChecksSince: new Date(seenNow.since).toISOString(),
+            head: prNow.headSha,
+            provedAt: new Date(proved).toISOString(),
+            ciEvidence: prNow.ciEvidence,
+          }
+        : {}),
     });
     void refreshPrStatus(task, { force: true });
   } finally {
@@ -429,8 +456,10 @@ export function useDraftReady(tasks: Array<GateTask & Pick<Task, 'title'>>): voi
         const pr = getPrStatus(t.id);
         // Every answer counts toward zero checks holding, or ends it (#475).
         sightNoChecks(t.id, pr, clock());
-        // Binds the record to the PR it opened, or expires it (checkDraft).
-        if (rec.pr === undefined || draftStep(bindRecord(rec, pr, Date.now()), pr, null) !== null) void checkDraft(t);
+        // Binds the record to the PR it opened, expires it, or retires it once
+        // that PR left draft (checkDraft writes it).
+        const bound = bindRecord(rec, pr, Date.now());
+        if (rec.pr === undefined || bound.retired || draftStep(bound, pr, null) !== null) void checkDraft(t);
       }
     };
     check();

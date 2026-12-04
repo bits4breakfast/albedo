@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   checkLines,
+  mayHaveCi,
   parsePrGraphql,
   parsePrView,
   threadsOf,
@@ -390,6 +391,52 @@ describe('parsePrGraphql (#278)', () => {
 
   it('only a PR whose head is the branch', () => {
     expect(parsePrGraphql(fixture, 'abc-9999-other')).toBeNull();
+  });
+
+  describe('the evidence that the repository runs CI (#475)', () => {
+    /** The fixture with the evidence fields set: none of them a sign of CI unless overridden. */
+    function withEvidence(
+      over: { defaultWorkflows?: unknown; headWorkflows?: unknown; baseRef?: unknown } = {},
+    ): string {
+      const d = doc() as unknown as { data: { repository: Record<string, unknown> & { pullRequests: { nodes: Record<string, unknown>[] } } } };
+      const repo = d.data.repository;
+      repo.defaultWorkflows = 'defaultWorkflows' in over ? over.defaultWorkflows : null;
+      repo.headWorkflows = 'headWorkflows' in over ? over.headWorkflows : null;
+      repo.pullRequests.nodes[0]!.baseRef =
+        'baseRef' in over ? over.baseRef : { refUpdateRule: null, target: { statusCheckRollup: null } };
+      for (const k of ['defaultWorkflows', 'headWorkflows'] as const) if (over[k] === undefined && k in over) delete repo[k];
+      return JSON.stringify(d);
+    }
+    const evidence = (json: string) => parsePrGraphql(json, 'abc-1234-export')!.ciEvidence;
+
+    it('no workflows, nothing on the base, no required check: no sign of CI', () => {
+      const e = evidence(withEvidence());
+      expect(e).toEqual({ workflows: false, baseChecks: false, requiredChecks: [] });
+      expect(mayHaveCi(e)).toBe(false);
+    });
+
+    it('workflows on the default or head branch, a rollup on the base tip, or a required check: CI', () => {
+      expect(evidence(withEvidence({ defaultWorkflows: { __typename: 'Tree' } }))?.workflows).toBe(true);
+      expect(evidence(withEvidence({ headWorkflows: { __typename: 'Tree' } }))?.workflows).toBe(true);
+      const base = evidence(withEvidence({ baseRef: { refUpdateRule: null, target: { statusCheckRollup: { state: 'SUCCESS' } } } }));
+      expect(base?.baseChecks).toBe(true);
+      const required = evidence(
+        withEvidence({ baseRef: { refUpdateRule: { requiredStatusCheckContexts: ['ci/build'] }, target: { statusCheckRollup: null } } }),
+      );
+      expect(required?.requiredChecks).toEqual(['ci/build']);
+      for (const e of [base, required]) expect(mayHaveCi(e)).toBe(true);
+    });
+
+    it('any part not read is not known, and not known is CI', () => {
+      expect(evidence(withEvidence({ defaultWorkflows: undefined }))).toBeNull();
+      expect(evidence(withEvidence({ baseRef: null }))).toBeNull();
+      expect(evidence(withEvidence({ baseRef: { target: { statusCheckRollup: null } } }))).toBeNull();
+      expect(evidence(withEvidence({ baseRef: { refUpdateRule: null, target: {} } }))).toBeNull();
+      expect(evidence(withEvidence({ baseRef: { refUpdateRule: {}, target: { statusCheckRollup: null } } }))).toBeNull();
+      expect(evidence(fixture)).toBeNull();
+      expect(mayHaveCi(null)).toBe(true);
+      expect(mayHaveCi(undefined)).toBe(true);
+    });
   });
 
   it('a bot author as `gh pr view` prints it', () => {
