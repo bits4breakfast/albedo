@@ -477,7 +477,7 @@ export default function App() {
     [select],
   );
   useMergeNotices(tasks);
-  // A pinned task leaves Pinned once its PR is first seen merged (#474).
+  // A pinned task leaves Pinned once its PR, seen open, is then seen merged (#474).
   const unpinMerged = useCallback((id: number) => void setPinned(id, false), [setPinned]);
   useUnpinOnMerge(tasks, unpinMerged);
   // Create PR's drafts, marked ready for review once their checks pass (#464).
