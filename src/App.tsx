@@ -80,6 +80,7 @@ import {
   freeFollowUpTitle,
 } from './ui/followUp';
 import { useMergeNotices } from './ui/mergeNotice';
+import { useUnpinOnMerge } from './ui/unpinOnMerge';
 import { useDraftReady } from './gh/draftReady';
 import UnreviewedPrConfirm from './ui/UnreviewedPrConfirm';
 import { getPrStatus, usePendingPrWatch } from './gh/prStore';
@@ -476,6 +477,9 @@ export default function App() {
     [select],
   );
   useMergeNotices(tasks);
+  // A pinned task leaves Pinned once its PR, seen open, is then seen merged (#474).
+  const unpinMerged = useCallback((id: number) => void setPinned(id, false), [setPinned]);
+  useUnpinOnMerge(tasks, unpinMerged);
   // Create PR's drafts, marked ready for review once their checks pass (#464).
   useDraftReady(tasks);
   // What the message box's `@` list offers (#154).

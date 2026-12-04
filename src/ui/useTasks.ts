@@ -31,6 +31,7 @@ import { keepRequestsFor } from './requestQueue';
 import { dropDraft, keepDraftsFor } from './transcript/drafts';
 import { forgetQueuedCi, keepQueuedCiFor } from './transcript/ciFailure';
 import { forgetTriggers, keepTriggersFor } from '../triggers/store';
+import { forgetMergeUnpin } from './unpinOnMerge';
 import { keepOutboxFor } from './transcript/outbox';
 import { putBackWhereNoDraftAtStartup } from './transcript/heldInBox';
 import { noteTaskSessions } from './transcript/turn';
@@ -453,6 +454,7 @@ export function useTasks(): UseTasksResult {
       dropDraft(id);
       forgetQueuedCi(id);
       forgetTriggers(id);
+      forgetMergeUnpin(id);
       // On failure the overlay is dropped, not the status reverted: archiveTask
       // flips the row before purging, so a failure may or may not have
       // archived, and a reload shows whichever is true.
