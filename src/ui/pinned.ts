@@ -14,6 +14,10 @@
  * order. A move is decided by the rows Pinned shows -- its neighbours there
  * -- so a pinned task in Needs You for now is stepped over, keeps its place,
  * and comes back to it.
+ *
+ * Archive, Mark as Done and a merge of the task's PR unpin; the merge only
+ * when its PR was seen open first, and once (#474, unpinOnMerge.ts), so a
+ * merged task pinned again stays pinned.
  */
 
 import type { Task } from '../types';

@@ -91,6 +91,9 @@ const { noteStatusChange } = await import('./attention');
 const { useTasks, reconcileTasks, archivedAndGone } = await import('./useTasks');
 const { RUNNING_WINDOW_MS } = await import('../capture/status');
 const { __resetDrafts } = await import('./transcript/drafts');
+const { useUnpinOnMerge, resetMergeUnpinForTests } = await import('./unpinOnMerge');
+const { refreshPrStatus, setPrFetcherForTests } = await import('../gh/prStore');
+const { prOf } = await import('../triggers/fixtures');
 
 const T0 = Date.parse('2026-10-19T09:00:00.000Z');
 
@@ -761,5 +764,76 @@ describe('pinned tasks (#469)', () => {
     });
     expect(result.current.tasks[0]).toMatchObject({ status: 'archived', pinnedPosition: null });
     expect(db.archiveTask).toHaveBeenCalledWith(1);
+  });
+});
+
+describe('a pinned task whose PR merges leaves Pinned (#474)', () => {
+  let stored: Map<string, string>;
+  beforeEach(() => {
+    stored = new Map();
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => stored.get(k) ?? null,
+        setItem: (k: string, v: string) => void stored.set(k, v),
+        removeItem: (k: string) => void stored.delete(k),
+      },
+    });
+    resetMergeUnpinForTests();
+  });
+  afterEach(() => setPrFetcherForTests(async () => null));
+
+  /** useTasks with the watch wired as App wires it: the menu's own unpin. */
+  function renderWithWatch() {
+    return renderHook(() => {
+      const t = useTasks();
+      useUnpinOnMerge(t.tasks, (id) => void t.setPinned(id, false));
+      return t;
+    });
+  }
+
+  async function prAnswer(state: 'open' | 'merged' | 'closed'): Promise<void> {
+    setPrFetcherForTests(async () => prOf({ state }));
+    await act(async () => {
+      await refreshPrStatus(task({ id: 1 }), { force: true });
+    });
+    await tick();
+  }
+
+  it('unpins on the merge through setPinned and updateTask; a pin again sticks; Not Done does not pin', async () => {
+    h.rows = [task({ id: 1, pinnedPosition: 1 })];
+    const { result } = renderWithWatch();
+    await tick();
+    await prAnswer('open');
+    expect(h.rows[0]?.pinnedPosition).toBe(1);
+    vi.mocked(db.updateTask).mockClear();
+    await prAnswer('merged');
+    expect(db.updateTask).toHaveBeenCalledWith(1, { pinnedPosition: null });
+    expect(h.rows[0]?.pinnedPosition).toBeNull();
+    expect(result.current.tasks[0]?.pinnedPosition).toBeNull();
+    // Pinned again by hand: later answers leave it.
+    await act(async () => {
+      await result.current.setPinned(1, true);
+    });
+    await prAnswer('merged');
+    await prAnswer('merged');
+    expect(h.rows[0]?.pinnedPosition).toBe(1);
+    // Done unpins (#469); Not Done never pins again.
+    await act(async () => {
+      await result.current.setDone(1, true);
+    });
+    await act(async () => {
+      await result.current.setDone(1, false);
+    });
+    expect(h.rows[0]?.pinnedPosition).toBeNull();
+  });
+
+  it('a PR closed without merging leaves the pin', async () => {
+    h.rows = [task({ id: 1, pinnedPosition: 1 })];
+    renderWithWatch();
+    await tick();
+    await prAnswer('open');
+    await prAnswer('closed');
+    expect(h.rows[0]?.pinnedPosition).toBe(1);
   });
 });
