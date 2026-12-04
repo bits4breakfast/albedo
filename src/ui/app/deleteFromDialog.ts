@@ -10,6 +10,7 @@
  */
 
 import { appendAlbedoLog } from '../../lib/albedoLog';
+import { forgetMergeUnpin } from '../unpinOnMerge';
 
 /** Under `~/.albedo/logs`: a task that could not be ended, and why. */
 export const TASK_END_LOG = 'task-end.jsonl';
@@ -37,6 +38,8 @@ export function deleteFromDialog(deps: DeleteFromDialogDeps): (taskId: number) =
       throw e;
     }
     deps.forgetResume(taskId);
+    // Its PR watch for Pinned (#474): a reused id is a new task.
+    forgetMergeUnpin(taskId);
     void deps.endTaskEvents(taskId).catch(() => {});
     deps.close();
     // The task is gone by now: a failed reload is not a failed delete.

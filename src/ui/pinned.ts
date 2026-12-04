@@ -15,9 +15,9 @@
  * -- so a pinned task in Needs You for now is stepped over, keeps its place,
  * and comes back to it.
  *
- * Archive, Mark as Done and a merge of the task's PR unpin; the merge once,
- * the first time it is seen (#474, unpinOnMerge.ts), so a merged task pinned
- * again stays pinned.
+ * Archive, Mark as Done and a merge of the task's PR unpin; the merge only
+ * when its PR was seen open first, and once (#474, unpinOnMerge.ts), so a
+ * merged task pinned again stays pinned.
  */
 
 import type { Task } from '../types';

@@ -105,7 +105,7 @@ export const KEYS = {
    * marked ready for review (gh/draftReady.ts owns the shape).
    */
   prDraftReady: 'albedo.pr.draftReady',
-  /** The merged PRs seen per task, so a pinned task leaves Pinned once per merge (ui/unpinOnMerge.ts owns the shape, #474). */
+  /** Per task, the PR last seen open and the merges handled, so a pinned task leaves Pinned once on a merge seen happen (ui/unpinOnMerge.ts owns the shape, #474). */
   pinMergesSeen: 'albedo.pins.mergesSeen',
   /** One per task: the model its session is launched on. */
   taskModel: (taskId: number) => `albedo.taskModel.${taskId}`,

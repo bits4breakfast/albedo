@@ -91,7 +91,7 @@ const { noteStatusChange } = await import('./attention');
 const { useTasks, reconcileTasks, archivedAndGone } = await import('./useTasks');
 const { RUNNING_WINDOW_MS } = await import('../capture/status');
 const { __resetDrafts } = await import('./transcript/drafts');
-const { useUnpinOnMerge } = await import('./unpinOnMerge');
+const { useUnpinOnMerge, resetMergeUnpinForTests } = await import('./unpinOnMerge');
 const { refreshPrStatus, setPrFetcherForTests } = await import('../gh/prStore');
 const { prOf } = await import('../triggers/fixtures');
 
@@ -779,6 +779,7 @@ describe('a pinned task whose PR merges leaves Pinned (#474)', () => {
         removeItem: (k: string) => void stored.delete(k),
       },
     });
+    resetMergeUnpinForTests();
   });
   afterEach(() => setPrFetcherForTests(async () => null));
 
