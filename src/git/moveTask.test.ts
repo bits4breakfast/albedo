@@ -98,7 +98,7 @@ describe('runMove', () => {
       return { code: 0, stdout: '', stderr: '' };
     });
     const prevProbe = setPathExistsProbe(async (path) => onDisk.has(path));
-    const prevPresence = setPathPresenceProbe(async (path) => onDisk.has(path));
+    const prevPresence = setPathPresenceProbe(async (path) => (onDisk.has(path) ? 'directory' : 'absent'));
     restore = () => {
       setGitRunner(prevRunner);
       setPathExistsProbe(prevProbe);

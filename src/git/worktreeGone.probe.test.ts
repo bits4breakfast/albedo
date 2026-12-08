@@ -13,6 +13,18 @@ const { setGitRunner, worktreeAlreadyGone } = await import('./worktree');
 
 const ENOENT = 'failed to get metadata of path: /wt/feature with error: No such file or directory (os error 2)';
 const EACCES = 'failed to get metadata of path: /wt/feature with error: Permission denied (os error 13)';
+const PARENT_ENOENT = 'failed to get metadata of path: /wt with error: No such file or directory (os error 2)';
+const PARENT_EACCES = 'failed to get metadata of path: /wt with error: Permission denied (os error 13)';
+
+/** `stat` answers per path: a string rejects, an object resolves. */
+function statBy(answers: Record<string, string | { isDirectory: boolean }>) {
+  stat.mockImplementation(async (p: string) => {
+    const a = answers[p];
+    if (a === undefined) throw new Error(`unexpected stat of ${p}`);
+    if (typeof a === 'string') throw a;
+    return a;
+  });
+}
 
 let restore: ReturnType<typeof setGitRunner> | null = null;
 const listed: string[][] = [];
@@ -31,10 +43,26 @@ afterEach(() => {
 });
 
 describe('worktreeAlreadyGone through the fs plugin', () => {
-  it('is gone when stat says not found and git does not list it', async () => {
+  it('is gone when the folder is not found, its parent is there, and git does not list it', async () => {
     gitListsNothing();
-    stat.mockRejectedValue(ENOENT);
+    statBy({ '/wt/feature': ENOENT, '/wt': { isDirectory: true } });
     expect(await worktreeAlreadyGone('/repo', '/wt/feature')).toBe(true);
+  });
+
+  it('is not gone when the parent is missing too (an unplugged volume, a dangling symlink)', async () => {
+    gitListsNothing();
+    statBy({ '/wt/feature': ENOENT, '/wt': PARENT_ENOENT });
+    expect(await worktreeAlreadyGone('/repo', '/wt/feature')).toBe(false);
+    expect(listed).toEqual([]);
+  });
+
+  it('is not gone when the parent cannot be probed, or is not a directory', async () => {
+    gitListsNothing();
+    statBy({ '/wt/feature': ENOENT, '/wt': PARENT_EACCES });
+    expect(await worktreeAlreadyGone('/repo', '/wt/feature')).toBe(false);
+    statBy({ '/wt/feature': ENOENT, '/wt': { isDirectory: false } });
+    expect(await worktreeAlreadyGone('/repo', '/wt/feature')).toBe(false);
+    expect(listed).toEqual([]);
   });
 
   it('is not gone when stat fails with a permission error, and git is not asked', async () => {

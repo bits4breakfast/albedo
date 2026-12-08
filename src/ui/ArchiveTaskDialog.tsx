@@ -706,8 +706,12 @@ export function ArchiveTaskDialog({
                     ? 'Delete Task and Discard Work'
                     : removing
                       ? deleteBranch
-                        ? 'Delete Task, Worktree and Branch'
-                        : 'Delete Task and Remove Worktree'
+                        ? probe.gone
+                          ? 'Delete Task, Prune Worktree and Delete Branch'
+                          : 'Delete Task, Worktree and Branch'
+                        : probe.gone
+                          ? 'Delete Task and Prune Worktree'
+                          : 'Delete Task and Remove Worktree'
                       : 'Delete Task Only'
                 : chat
                   ? 'Archive Task'
@@ -717,8 +721,12 @@ export function ArchiveTaskDialog({
                     ? 'Archive and Discard Work'
                     : removing
                       ? deleteBranch
-                        ? 'Archive, Remove Worktree and Branch'
-                        : 'Archive and Remove Worktree'
+                        ? probe.gone
+                          ? 'Archive, Prune Worktree and Delete Branch'
+                          : 'Archive, Remove Worktree and Branch'
+                        : probe.gone
+                          ? 'Archive and Prune Worktree'
+                          : 'Archive and Remove Worktree'
                       : 'Archive Only'}
           </button>
         </div>

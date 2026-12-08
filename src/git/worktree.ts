@@ -184,13 +184,19 @@ export function setPathExistsProbe(next: PathExistsProbe): PathExistsProbe {
 }
 
 /**
- * Is something at `path`? Unlike {@link PathExistsProbe}, "no" means the OS
- * said the path does not exist, and nothing else: any other failure throws.
- * The plugin's `exists` cannot say that -- it returns Rust's `Path::exists()`,
- * which is false on *every* stat error, so a folder Albedo may not read
- * (EACCES, EPERM) or on an unmounted volume would read as absent.
+ * What is at `path`? Unlike {@link PathExistsProbe}, `'absent'` means the OS
+ * said the path does not exist (ENOENT), and nothing else: any other failure
+ * throws. The plugin's `exists` cannot say that -- it returns Rust's
+ * `Path::exists()`, which is false on *every* stat error, so a folder Albedo
+ * may not read (EACCES, EPERM) would read as absent.
+ *
+ * ENOENT itself is not proof the folder was deleted: an unplugged volume's
+ * mount point under /Volumes disappears, and so does everything under a
+ * symlink whose target is gone. {@link worktreeAlreadyGone} therefore also
+ * asks about the parent.
  */
-export type PathPresenceProbe = (path: string) => Promise<boolean>;
+export type PathPresence = 'absent' | 'directory' | 'other';
+export type PathPresenceProbe = (path: string) => Promise<PathPresence>;
 
 /**
  * Whether a rejection from the fs plugin's `stat` means "not found" (ENOENT).
@@ -198,8 +204,8 @@ export type PathPresenceProbe = (path: string) => Promise<boolean>;
  * `failed to get metadata of path: <path> with error: <io::Error>`, and Rust
  * prints ENOENT as `No such file or directory (os error 2)`. Only the text
  * after `with error:` is read, so a path containing those words cannot match.
- * Anything else -- a permission error, a scope refusal, an unmounted volume,
- * a message in another shape -- is not "not found".
+ * Anything else -- a permission error, a scope refusal, a message in another
+ * shape -- is not "not found".
  */
 export function isNotFoundError(e: unknown): boolean {
   const text = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
@@ -211,10 +217,9 @@ export function isNotFoundError(e: unknown): boolean {
 let pathPresent: PathPresenceProbe = async (path) => {
   const fs = await import('@tauri-apps/plugin-fs');
   try {
-    await fs.stat(path);
-    return true;
+    return (await fs.stat(path)).isDirectory ? 'directory' : 'other';
   } catch (e) {
-    if (isNotFoundError(e)) return false;
+    if (isNotFoundError(e)) return 'absent';
     throw e;
   }
 };
@@ -1265,21 +1270,34 @@ export interface WorkProbe {
 }
 
 /**
- * Whether the worktree at `path` is already gone: the OS says nothing exists
- * there (not found, ENOENT), and git either no longer lists it or lists it as
- * `prunable` (#485).
+ * Whether the worktree at `path` is already gone (#485). Three facts, each
+ * read, none assumed:
  *
- * Both facts are required, and each must be read, not assumed. "Absent" is
- * not-found only ({@link PathPresenceProbe}): a path whose stat fails any
- * other way -- a permission error, a scope refusal, an unmounted volume -- is
- * never gone; nor is one git still lists as a live worktree, nor one whose
- * listing failed. Removing a gone worktree is then only `git worktree prune`: there is
- * no folder for `git worktree remove` to delete, and once git has forgotten the
- * path it refuses with "is not a working tree". Never throws.
+ *  1. the OS says nothing is at `path` -- not found (ENOENT) and nothing else
+ *     ({@link PathPresenceProbe}); a permission error, a scope refusal or any
+ *     other stat failure is never gone;
+ *  2. its parent folder is there, as a directory -- so the folder itself was
+ *     deleted, rather than an unplugged volume (whose /Volumes mount point
+ *     disappears) or a dangling symlink further up hiding it; a parent that
+ *     is absent or cannot be probed is never gone;
+ *  3. git does not list it, or lists it as `prunable`; a failed listing, or a
+ *     live entry, is never gone.
+ *
+ * Still possible: a folder moved or deleted together with nothing above it
+ * changing, which is the case this exists for, and a network or FUSE mount
+ * mounted *inside* the parent that has gone away. Removing a gone worktree is
+ * only `git worktree prune`: there is no folder for `git worktree remove` to
+ * delete, and once git has forgotten the path it refuses with "is not a
+ * working tree". Never throws.
  */
 export async function worktreeAlreadyGone(repoPath: string, path: string): Promise<boolean> {
+  const norm = normalizePath(path);
+  const cut = norm.lastIndexOf('/');
+  if (cut < 0 || norm === '/') return false;
+  const parent = cut === 0 ? '/' : norm.slice(0, cut);
   try {
-    if (await pathPresent(path)) return false;
+    if ((await pathPresent(path)) !== 'absent') return false;
+    if ((await pathPresent(parent)) !== 'directory') return false;
   } catch {
     return false;
   }

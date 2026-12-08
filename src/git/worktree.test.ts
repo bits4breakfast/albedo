@@ -93,7 +93,11 @@ function install(replies: (call: Call) => GitResult | undefined, existingPaths: 
   const f = fakeGit(replies);
   restoreRunner = () => setGitRunner(f.restore);
   const prevProbe = setPathExistsProbe(async (path) => existingPaths.includes(path));
-  const prevPresence = setPathPresenceProbe(async (path) => existingPaths.includes(path));
+  // The listed paths are folders; so are the parents the tests remove from
+  // ('/', '/wt'), so a missing worktree there counts as deleted (#485).
+  const prevPresence = setPathPresenceProbe(async (path) =>
+    existingPaths.includes(path) || path === '/' || path === '/wt' ? 'directory' : 'absent',
+  );
   restoreProbe = () => {
     setPathExistsProbe(prevProbe);
     setPathPresenceProbe(prevPresence);
@@ -1318,7 +1322,8 @@ describe('removeWorktree when the folder is already gone (#485)', () => {
             : undefined,
       }),
     );
-    setPathPresenceProbe(async () => {
+    setPathPresenceProbe(async (p) => {
+      if (p === '/wt') return 'directory';
       throw 'failed to get metadata of path: /wt/feature with error: Permission denied (os error 13)';
     });
     const err = await removeWorktree(opts).catch((e: unknown) => e);

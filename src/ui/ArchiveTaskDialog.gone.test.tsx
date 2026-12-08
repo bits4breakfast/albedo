@@ -89,7 +89,7 @@ describe('ArchiveTaskDialog when the worktree folder is already gone', () => {
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.queryByText(/uncommitted changes are unknown/)).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Task, Worktree and Branch' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Task, Prune Worktree and Delete Branch' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(removeWorktree).toHaveBeenCalledWith(
       expect.objectContaining({ repoPath: '/repo', path: '/wt/feature', branch: 'feature', force: false, deleteBranch: true }),
@@ -148,13 +148,16 @@ describe('ArchiveTaskDialog when the worktree folder is already gone', () => {
     expect(screen.getByRole('radio', { name: /^Delete the Task Only/ })).toBeTruthy();
     expect(screen.queryByText(/Leave the Worktree on Disk/)).toBeNull();
     expect(screen.queryByText(/^Remove the Worktree/)).toBeNull();
+    // Keep the branch: the button names the same verb.
+    fireEvent.click(screen.getByRole('radio', { name: /^Prune the Worktree, Keep the Branch/ }));
+    expect(screen.getByRole('button', { name: 'Delete Task and Prune Worktree' })).toBeTruthy();
   });
 
   it('serves Archive the same way', async () => {
     const onEnded = vi.fn(async () => {});
     render(<Shell intent="archive" onEnded={onEnded} />);
     expect(await screen.findByText(GONE)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Archive and Remove Worktree' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Archive and Prune Worktree' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(removeWorktree).toHaveBeenCalledWith(expect.objectContaining({ force: false, deleteBranch: false }));
     expect(onEnded).toHaveBeenCalledWith(7);

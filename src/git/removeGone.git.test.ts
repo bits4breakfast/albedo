@@ -6,7 +6,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, statSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, statSync, symlinkSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -51,10 +51,9 @@ function useRealGit(): void {
   // Like the app's probe: absent only when the OS says not found.
   restoreProbe = setPathPresenceProbe(async (p) => {
     try {
-      statSync(p);
-      return true;
+      return statSync(p).isDirectory() ? 'directory' : 'other';
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'absent';
       throw e;
     }
   });
@@ -127,6 +126,34 @@ describe('removeWorktree with the folder already gone (real git)', () => {
       acknowledged: { risk: { files: [], ahead: 1, aheadBase: 'main', head }, baseBranch: 'main' },
     });
     expect(branches(repo)).toEqual(['main']);
+  });
+
+  it('is not gone when its parent folder is missing too (an unplugged volume)', async () => {
+    const { repo } = makeRepo();
+    const vol = join(root, 'vol');
+    mkdirSync(vol);
+    const wt = join(vol, 'wt');
+    sh(repo, 'worktree', 'add', '-q', '-b', 'on-volume', wt);
+    // Like a /Volumes mount point disappearing: the parent goes with it.
+    rmSync(vol, { recursive: true, force: true });
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).toContain('prunable');
+
+    useRealGit();
+    expect(await worktreeAlreadyGone(repo, wt)).toBe(false);
+  });
+
+  it('is not gone behind a dangling symlink', async () => {
+    const { repo } = makeRepo();
+    const target = join(root, 'target');
+    mkdirSync(target);
+    const link = join(root, 'link');
+    symlinkSync(target, link);
+    const wt = join(link, 'wt');
+    sh(repo, 'worktree', 'add', '-q', '-b', 'linked', wt);
+    rmSync(target, { recursive: true, force: true });
+
+    useRealGit();
+    expect(await worktreeAlreadyGone(repo, wt)).toBe(false);
   });
 
   it('is not gone while the folder is there', async () => {
