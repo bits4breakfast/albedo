@@ -31,8 +31,10 @@ import {
   type WorkProbe,
   ackLabel,
   assessLoss,
+  probeBranchAtRisk,
   probeWorkAtRisk,
   removeWorktree,
+  worktreeAlreadyGone,
   mayDeleteTaskBranch,
 } from '../git/worktree';
 import { stopPhpantom } from '../lsp/phpantom';
@@ -104,6 +106,12 @@ interface Probe {
    * which case deleting the branch is simply not offered.
    */
   createdBranch: boolean;
+  /**
+   * The worktree folder is already gone and git has forgotten it or lists it
+   * as prunable (#485): nothing on disk can be lost, and removing it is only
+   * `git worktree prune`. The branch's commits still count.
+   */
+  gone: boolean;
   done: boolean;
 }
 
@@ -115,6 +123,7 @@ const EMPTY_PROBE: Probe = {
   aheadError: null,
   head: null,
   createdBranch: false,
+  gone: false,
   done: false,
 };
 
@@ -128,6 +137,7 @@ function fromWorkProbe(p: WorkProbe, createdBranch: boolean): Probe {
     aheadError: p.aheadError,
     head: p.risk.head ?? null,
     createdBranch,
+    gone: p.gone ?? false,
     done: true,
   };
 }
@@ -215,7 +225,12 @@ export function ArchiveTaskDialog({
     setProbe(EMPTY_PROBE);
     void (async () => {
       try {
-        const work = await probeWorkAtRisk(worktreePath, baseBranch || null);
+        // A folder deleted outside Albedo has nothing on disk to lose: ask the
+        // repository about the branch instead of a folder that is not there.
+        const gone = await worktreeAlreadyGone(repoPath, worktreePath);
+        const work = gone
+          ? await probeBranchAtRisk(repoPath, branch || null, baseBranch || null)
+          : await probeWorkAtRisk(worktreePath, baseBranch || null);
         const created = await mayDeleteTaskBranch({ repoPath, branch, createdAt, createdBranch });
         if (cancelled) return;
         const next = fromWorkProbe(work, created);
@@ -427,7 +442,9 @@ export function ArchiveTaskDialog({
                 {!probe.done
                   ? 'checking…'
                   : [
-                      probe.filesError
+                      probe.gone
+                        ? 'folder already gone'
+                        : probe.filesError
                         ? 'uncommitted changes unknown'
                         : fileCount > 0
                           ? `${fileCount} uncommitted change(s)`
@@ -476,11 +493,20 @@ export function ArchiveTaskDialog({
 
             {option(
               'remove-keep-branch',
-              'Remove the Worktree, Keep the Branch',
+              probe.gone ? 'Prune the Worktree, Keep the Branch' : 'Remove the Worktree, Keep the Branch',
               <>
-                <span className="wt-mono">git worktree remove</span> then{' '}
-                <span className="wt-mono">git worktree prune</span>. Committed work stays reachable
-                on <span className="wt-mono">{task.branch}</span>.
+                {probe.gone ? (
+                  <>
+                    Only <span className="wt-mono">git worktree prune</span>, as the folder is
+                    already gone.
+                  </>
+                ) : (
+                  <>
+                    <span className="wt-mono">git worktree remove</span> then{' '}
+                    <span className="wt-mono">git worktree prune</span>.
+                  </>
+                )}{' '}
+                Committed work stays reachable on <span className="wt-mono">{task.branch}</span>.
               </>,
             )}
 
@@ -496,7 +522,7 @@ export function ArchiveTaskDialog({
 
             {canDeleteBranch && option(
               'remove-delete-branch',
-              'Remove the Worktree and Delete the Branch',
+              probe.gone ? 'Prune the Worktree and Delete the Branch' : 'Remove the Worktree and Delete the Branch',
               <>
                 Also runs <span className="wt-mono">git branch -d</span>
                 {!probe.createdBranch ? (
@@ -520,16 +546,36 @@ export function ArchiveTaskDialog({
 
             {option(
               'keep-worktree',
-              deleting
-                ? 'Delete the Task Only, Leave the Worktree on Disk'
-                : 'Archive Only, Leave the Worktree on Disk',
-              <>
-                No git commands run. <strong>The worktree stays at</strong>{' '}
-                <span className="wt-mono">{task.worktreePath}</span> and will be listed under
-                Orphaned in the reconcile view, where you can remove it later.
-              </>,
+              // Nothing is left on disk to leave there (#485).
+              probe.gone
+                ? deleting
+                  ? 'Delete the Task Only'
+                  : 'Archive Only'
+                : deleting
+                  ? 'Delete the Task Only, Leave the Worktree on Disk'
+                  : 'Archive Only, Leave the Worktree on Disk',
+              probe.gone ? (
+                <>
+                  No git commands run. The folder is already gone, so nothing is left on
+                  disk.
+                </>
+              ) : (
+                <>
+                  No git commands run. <strong>The worktree stays at</strong>{' '}
+                  <span className="wt-mono">{task.worktreePath}</span> and will be listed under
+                  Orphaned in the reconcile view, where you can remove it later.
+                </>
+              ),
             )}
           </div>
+          )}
+
+          {/* --- already gone: nothing on disk to lose (#485) ---------------- */}
+          {removing && probe.gone && (
+            <div className="wt-notice" data-tone="safe">
+              <strong>The worktree folder is already gone;</strong> nothing on disk will be
+              removed.
+            </div>
           )}
 
           {/* --- loss 1: the working tree ---------------------------------- */}
@@ -561,8 +607,10 @@ export function ArchiveTaskDialog({
                 {probe.ahead} commit(s) on {task.branch} are not merged into{' '}
                 <span className="wt-mono">{probe.aheadBase}</span>.
               </strong>{' '}
-              Deleting the branch discards them — they are not in the working tree, so the file list
-              above does not cover them. Keep the branch instead and nothing committed is lost.
+              {probe.gone
+                ? 'Deleting the branch discards them.'
+                : 'Deleting the branch discards them — they are not in the working tree, so the file list above does not cover them.'}{' '}
+              Keep the branch instead and nothing committed is lost.
             </div>
           )}
 
@@ -595,7 +643,7 @@ export function ArchiveTaskDialog({
                 disabled={busy}
                 onChange={(e) => setAck(e.target.checked)}
               />
-              <span>{ackLabel(risk, { deleteBranch })}</span>
+              <span>{ackLabel(risk, { deleteBranch }, probe.gone ? task.branch : undefined)}</span>
             </label>
           )}
 
@@ -629,7 +677,9 @@ export function ArchiveTaskDialog({
               : !owned
                 ? 'Albedo only forgets the task. Your files and your branch are untouched.'
               : removing
-                ? `The worktree is removed first; the task is ${deleting ? 'deleted' : 'archived'} only if that succeeds.`
+                ? probe.gone
+                  ? `Git's record of the worktree is pruned first; the task is ${deleting ? 'deleted' : 'archived'} only if that succeeds.`
+                  : `The worktree is removed first; the task is ${deleting ? 'deleted' : 'archived'} only if that succeeds.`
                 : `The task is ${deleting ? 'deleted' : 'archived'}. The worktree is left exactly as it is.`}
           </span>
           <span className="wt-foot-spacer" />
@@ -656,8 +706,12 @@ export function ArchiveTaskDialog({
                     ? 'Delete Task and Discard Work'
                     : removing
                       ? deleteBranch
-                        ? 'Delete Task, Worktree and Branch'
-                        : 'Delete Task and Remove Worktree'
+                        ? probe.gone
+                          ? 'Delete Task, Prune Worktree and Delete Branch'
+                          : 'Delete Task, Worktree and Branch'
+                        : probe.gone
+                          ? 'Delete Task and Prune Worktree'
+                          : 'Delete Task and Remove Worktree'
                       : 'Delete Task Only'
                 : chat
                   ? 'Archive Task'
@@ -667,8 +721,12 @@ export function ArchiveTaskDialog({
                     ? 'Archive and Discard Work'
                     : removing
                       ? deleteBranch
-                        ? 'Archive, Remove Worktree and Branch'
-                        : 'Archive and Remove Worktree'
+                        ? probe.gone
+                          ? 'Archive, Prune Worktree and Delete Branch'
+                          : 'Archive, Remove Worktree and Branch'
+                        : probe.gone
+                          ? 'Archive and Prune Worktree'
+                          : 'Archive and Remove Worktree'
                       : 'Archive Only'}
           </button>
         </div>

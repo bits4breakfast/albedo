@@ -18,7 +18,7 @@
  */
 
 import { assertValidRefName, isValidRefName } from './slug';
-import { expandTilde, normalizePath } from './reconcile';
+import { expandTilde, normalizePath, pathKey } from './reconcile';
 import { withoutAnthropicKeys } from '../lib/spawnEnv';
 
 // ---------------------------------------------------------------------------
@@ -180,6 +180,54 @@ export function probePath(path: string): Promise<boolean> {
 export function setPathExistsProbe(next: PathExistsProbe): PathExistsProbe {
   const prev = pathExists;
   pathExists = next;
+  return prev;
+}
+
+/**
+ * What is at `path`? Unlike {@link PathExistsProbe}, `'absent'` means the OS
+ * said the path does not exist (ENOENT), and nothing else: any other failure
+ * throws. The plugin's `exists` cannot say that -- it returns Rust's
+ * `Path::exists()`, which is false on *every* stat error, so a folder Albedo
+ * may not read (EACCES, EPERM) would read as absent.
+ *
+ * ENOENT itself is not proof the folder was deleted: an unplugged volume's
+ * mount point under /Volumes disappears, and so does everything under a
+ * symlink whose target is gone. {@link worktreeAlreadyGone} therefore also
+ * asks about the parent.
+ */
+export type PathPresence = 'absent' | 'directory' | 'other';
+export type PathPresenceProbe = (path: string) => Promise<PathPresence>;
+
+/**
+ * Whether a rejection from the fs plugin's `stat` means "not found" (ENOENT).
+ * The plugin (tauri-plugin-fs 2.7.1, `get_fs_metadata`) rejects with the string
+ * `failed to get metadata of path: <path> with error: <io::Error>`, and Rust
+ * prints ENOENT as `No such file or directory (os error 2)`. Only the text
+ * after `with error:` is read, so a path containing those words cannot match.
+ * Anything else -- a permission error, a scope refusal, a message in another
+ * shape -- is not "not found".
+ */
+export function isNotFoundError(e: unknown): boolean {
+  const text = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+  const at = text.lastIndexOf(' with error: ');
+  if (at < 0) return false;
+  return /\(os error 2\)\s*$/.test(text.slice(at));
+}
+
+let pathPresent: PathPresenceProbe = async (path) => {
+  const fs = await import('@tauri-apps/plugin-fs');
+  try {
+    return (await fs.stat(path)).isDirectory ? 'directory' : 'other';
+  } catch (e) {
+    if (isNotFoundError(e)) return 'absent';
+    throw e;
+  }
+};
+
+/** Test seam. Returns the previous probe so a test can restore it. */
+export function setPathPresenceProbe(next: PathPresenceProbe): PathPresenceProbe {
+  const prev = pathPresent;
+  pathPresent = next;
   return prev;
 }
 
@@ -1213,6 +1261,105 @@ export interface WorkProbe {
   risk: WorkAtRisk;
   filesError: string | null;
   aheadError: string | null;
+  /**
+   * The worktree folder is already gone ({@link worktreeAlreadyGone}), so the
+   * probe asked the repository about the branch instead, and `files` is empty
+   * because nothing uncommitted can exist. Absent means false.
+   */
+  gone?: boolean;
+}
+
+/**
+ * Whether the worktree at `path` is already gone (#485). Three facts, each
+ * read, none assumed:
+ *
+ *  1. the OS says nothing is at `path` -- not found (ENOENT) and nothing else
+ *     ({@link PathPresenceProbe}); a permission error, a scope refusal or any
+ *     other stat failure is never gone;
+ *  2. its parent folder is there, as a directory -- so the folder itself was
+ *     deleted, rather than an unplugged volume (whose /Volumes mount point
+ *     disappears) or a dangling symlink further up hiding it; a parent that
+ *     is absent or cannot be probed is never gone;
+ *  3. git does not list it, or lists it as `prunable`; a failed listing, or a
+ *     live entry, is never gone.
+ *
+ * Still possible: a folder moved or deleted together with nothing above it
+ * changing, which is the case this exists for, and a network or FUSE mount
+ * mounted *inside* the parent that has gone away. Removing a gone worktree is
+ * only `git worktree prune`: there is no folder for `git worktree remove` to
+ * delete, and once git has forgotten the path it refuses with "is not a
+ * working tree". Never throws.
+ */
+export async function worktreeAlreadyGone(repoPath: string, path: string): Promise<boolean> {
+  // Without the macOS firmlinks (/tmp -> /private/tmp): stat the path we were
+  // given. Under jsdom detectPlatform does not report linux, so the mapping
+  // would name a parent that does not exist there; on macOS both name the
+  // same directory.
+  const norm = normalizePath(path, false);
+  const cut = norm.lastIndexOf('/');
+  if (cut < 0 || norm === '/') return false;
+  const parent = cut === 0 ? '/' : norm.slice(0, cut);
+  try {
+    if ((await pathPresent(path)) !== 'absent') return false;
+    if ((await pathPresent(parent)) !== 'directory') return false;
+  } catch {
+    return false;
+  }
+  try {
+    const r = await git(['worktree', 'list', '--porcelain'], repoPath);
+    if (r.code !== 0) return false;
+    const want = pathKey(path);
+    const listed = parseWorktreePorcelain(r.stdout).find((w) => pathKey(w.path) === want);
+    return listed === undefined || listed.prunable;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * {@link probeWorkAtRisk} for a worktree whose folder is already gone
+ * ({@link worktreeAlreadyGone}): nothing uncommitted can be lost, so `files`
+ * is empty, and the branch's unmerged commits are counted in the repository
+ * against the branch itself -- its upstream when it has one, else
+ * `baseBranch`, the same rule {@link unmergedCommits} applies to a worktree's
+ * HEAD. Never throws: what cannot be read is reported.
+ */
+export async function probeBranchAtRisk(
+  repoPath: string,
+  branch: string | null,
+  baseBranch: string | null,
+): Promise<WorkProbe> {
+  const risk: WorkAtRisk = { files: [], ahead: null, aheadBase: baseBranch, head: null };
+  let aheadError: string | null = null;
+  if (branch === null || !isValidRefName(branch)) {
+    aheadError = 'No branch to check, so unmerged commits are unknown.';
+  } else if (baseBranch === null) {
+    aheadError = 'No base branch to compare against, so unmerged commits are unknown.';
+  } else {
+    try {
+      const up = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', `${branch}@{u}`], repoPath);
+      const upstream = up.code === 0 ? parseUpstream(up.stdout) : null;
+      const args = ['rev-list', '--count', revRange(upstream ?? baseBranch, `refs/heads/${branch}`), '--'];
+      const r = await git(args, repoPath);
+      if (r.code !== 0) {
+        throw new GitError({ args, cwd: repoPath, code: r.code, stderr: r.stderr, stdout: r.stdout });
+      }
+      risk.ahead = parseCommitCount(r.stdout);
+      risk.aheadBase = upstream ?? baseBranch;
+    } catch (e) {
+      aheadError = e instanceof Error ? e.message : String(e);
+    }
+  }
+  if (branch !== null && isValidRefName(branch)) {
+    try {
+      const h = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repoPath);
+      const head = h.code === 0 ? h.stdout.trim() : '';
+      risk.head = /^[0-9a-f]{40,64}$/.test(head) ? head : null;
+    } catch {
+      risk.head = null;
+    }
+  }
+  return { risk, filesError: null, aheadError, gone: true };
 }
 
 /**
@@ -1340,9 +1487,18 @@ export function assessLoss(w: WorkAtRisk, plan: LossPlan): LossAssessment {
  * The sentence the user has to tick. Names every count explicitly -- "are you
  * sure?" is not a confirmation, "3 uncommitted change(s) and 2 commit(s) not
  * merged into origin/main will be permanently lost" is.
+ *
+ * `goneBranch`: the worktree folder is already gone (#485), so nothing in a
+ * worktree can be lost and an unknown is about this branch's commits only.
  */
-export function ackLabel(w: WorkAtRisk, plan: LossPlan): string {
+export function ackLabel(w: WorkAtRisk, plan: LossPlan, goneBranch?: string): string {
   const { dirty, unmerged, unknown } = assessLoss(w, plan);
+  if (goneBranch !== undefined && !dirty && !unmerged && unknown) {
+    return (
+      `I understand Albedo could not check whether ${goneBranch} has commits that exist nowhere else, ` +
+      'and that deleting it may lose them.'
+    );
+  }
   const parts: string[] = [];
   if (dirty) parts.push(`${w.files?.length ?? 0} uncommitted change(s)`);
   if (unmerged) {
@@ -1396,18 +1552,40 @@ export interface RemoveWorktreeOptions {
  * runs, and {@link RiskChangedError} is thrown if it grew since it was
  * acknowledged. The window that remains is the few milliseconds between this
  * probe and `worktree remove`, rather than however long the dialog sat open.
+ *
+ * A worktree that is already gone ({@link worktreeAlreadyGone}) counts as
+ * removed: only `git worktree prune` runs, then the branch step under the same
+ * `-d`/`-D` rules. With `force`, the re-probe is then of the branch alone
+ * ({@link probeBranchAtRisk}).
  */
 export async function removeWorktree(o: RemoveWorktreeOptions): Promise<void> {
   assertNotOptionLike(o.path, 'worktree path');
   if (o.branch !== null) assertValidRefName(o.branch, 'branch');
 
-  if (o.force) {
-    if (!o.acknowledged) {
-      throw new Error('Refusing to force-remove a worktree without the acknowledged state to check against.');
-    }
-    const now = await probeWorkAtRisk(o.path, o.acknowledged.baseBranch);
+  if (o.force && !o.acknowledged) {
+    throw new Error('Refusing to force-remove a worktree without the acknowledged state to check against.');
+  }
+
+  // A folder already deleted outside Albedo, which git has forgotten or lists
+  // as prunable (#485). `worktree remove` would refuse ("is not a working
+  // tree"), and there is nothing on disk for it to remove anyway.
+  const gone = await worktreeAlreadyGone(o.repoPath, o.path);
+
+  if (o.force && o.acknowledged) {
+    const base = o.acknowledged.baseBranch;
+    const now = gone ? await probeBranchAtRisk(o.repoPath, o.branch, base) : await probeWorkAtRisk(o.path, base);
     const plan = { deleteBranch: o.deleteBranch && o.branch !== null };
     if (riskGrew(o.acknowledged.risk, now.risk, plan)) throw new RiskChangedError(now);
+  }
+
+  if (gone) {
+    // Prune first: until git forgets the worktree, it still counts the branch
+    // as checked out there, and `branch -d` refuses it.
+    await gitOk(['worktree', 'prune'], o.repoPath);
+    if (o.deleteBranch && o.branch) {
+      await gitOk(['branch', o.force || o.branchIsCopy ? '-D' : '-d', '--', o.branch], o.repoPath);
+    }
+    return;
   }
 
   if (!o.force) {
@@ -1485,6 +1663,14 @@ export async function undoCreateWorktree(o: CreateWorktreeOptions): Promise<stri
     // removeWorktree runs `branch -d` only after `worktree remove` succeeded.
     if (e instanceof GitError && e.args[0] === 'branch') {
       return `The worktree was removed, but the branch ${o.branch} was left behind:\n${why}`;
+    }
+    // Prune runs only once the folder is gone: removed, or already gone (#485).
+    if (e instanceof GitError && e.args[0] === 'worktree' && e.args[1] === 'prune') {
+      return (
+        `The worktree folder ${o.path} is gone, but git could not prune its record of it` +
+        (createdBranch ? `, so the branch ${o.branch} may still be there` : '') +
+        `. Run git worktree prune before retrying:\n${why}`
+      );
     }
     return (
       `The worktree at ${o.path} was left on disk` +
