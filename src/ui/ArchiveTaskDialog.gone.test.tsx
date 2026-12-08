@@ -123,6 +123,33 @@ describe('ArchiveTaskDialog when the worktree folder is already gone', () => {
     expect(removeWorktree).toHaveBeenCalledWith(expect.objectContaining({ force: true, deleteBranch: true }));
   });
 
+  it('words the tick about the branch when its commits cannot be counted', async () => {
+    probeBranchAtRisk.mockResolvedValueOnce({
+      risk: { files: [], ahead: null, aheadBase: 'main', head: null },
+      filesError: null,
+      aheadError: 'fatal: bad revision',
+      gone: true,
+    });
+    render(<Shell intent="delete" onEnded={async () => {}} />);
+    expect(await screen.findByText(GONE)).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /Prune the Worktree and Delete the Branch/ }));
+    expect(
+      screen.getByRole('checkbox', {
+        name: 'I understand Albedo could not check whether feature has commits that exist nowhere else, and that deleting it may lose them.',
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/what is in this worktree/)).toBeNull();
+  });
+
+  it('labels the options for a folder that is not there', async () => {
+    render(<Shell intent="delete" onEnded={async () => {}} />);
+    expect(await screen.findByText(GONE)).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /^Prune the Worktree, Keep the Branch/ })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /^Delete the Task Only/ })).toBeTruthy();
+    expect(screen.queryByText(/Leave the Worktree on Disk/)).toBeNull();
+    expect(screen.queryByText(/^Remove the Worktree/)).toBeNull();
+  });
+
   it('serves Archive the same way', async () => {
     const onEnded = vi.fn(async () => {});
     render(<Shell intent="archive" onEnded={onEnded} />);

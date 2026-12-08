@@ -40,6 +40,8 @@ import {
   defaultWorktreeRoot,
   setGitRunner,
   setPathExistsProbe,
+  setPathPresenceProbe,
+  isNotFoundError,
   shortenRef,
   commitsOnBranch,
   baseOrUpstream,
@@ -91,7 +93,11 @@ function install(replies: (call: Call) => GitResult | undefined, existingPaths: 
   const f = fakeGit(replies);
   restoreRunner = () => setGitRunner(f.restore);
   const prevProbe = setPathExistsProbe(async (path) => existingPaths.includes(path));
-  restoreProbe = () => setPathExistsProbe(prevProbe);
+  const prevPresence = setPathPresenceProbe(async (path) => existingPaths.includes(path));
+  restoreProbe = () => {
+    setPathExistsProbe(prevProbe);
+    setPathPresenceProbe(prevPresence);
+  };
   return f.calls;
 }
 
@@ -1303,7 +1309,7 @@ describe('removeWorktree when the folder is already gone (#485)', () => {
     expect(changes(calls)).toEqual([['worktree', 'prune']]);
   });
 
-  it('never treats a folder it cannot probe as gone', async () => {
+  it('never treats a folder it cannot stat as gone (permission denied)', async () => {
     const calls = install(
       replies(listing(), {
         over: ({ args }) =>
@@ -1312,8 +1318,8 @@ describe('removeWorktree when the folder is already gone (#485)', () => {
             : undefined,
       }),
     );
-    setPathExistsProbe(async () => {
-      throw new Error('forbidden path: /wt/feature');
+    setPathPresenceProbe(async () => {
+      throw 'failed to get metadata of path: /wt/feature with error: Permission denied (os error 13)';
     });
     const err = await removeWorktree(opts).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(GitError);
@@ -1391,6 +1397,78 @@ describe('removeWorktree when the folder is already gone (#485)', () => {
     expect(err).toBeInstanceOf(RiskChangedError);
     expect((err as RiskChangedError).now).toMatchObject({ gone: true, risk: { ahead: 3, files: [] } });
     expect(changes(calls)).toEqual([]);
+  });
+});
+
+describe('removeWorktree when the dialog saw the folder gone, and it is back', () => {
+  // The dialog probed while the folder was missing; by the confirm it is there
+  // again, with work in it. The acknowledgement covered no files.
+  const acknowledged = { risk: { files: [], ahead: 0, aheadBase: 'main', head: HEAD_A }, baseBranch: 'main' };
+
+  it('refuses to force: the risk grew', async () => {
+    const calls = installPresent(probeReplies({ files: '?? notes.md\u0000', ahead: 0 }));
+    const err = await removeWorktree({
+      repoPath: '/repo', path: '/wt', branch: 'fix', force: true, deleteBranch: false, acknowledged,
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RiskChangedError);
+    expect((err as RiskChangedError).now.gone).toBeUndefined();
+    expect(mutating(calls)).toEqual([]);
+  });
+
+  it('refuses a dirty folder unforced, as before', async () => {
+    const calls = installPresent(probeReplies({ files: '?? notes.md\u0000', ahead: 0 }));
+    const err = await removeWorktree({
+      repoPath: '/repo', path: '/wt', branch: 'fix', force: false, deleteBranch: true,
+    }).catch((e: unknown) => e);
+    expect((err as GitError).kind).toBe('dirty');
+    expect(mutating(calls)).toEqual([]);
+  });
+});
+
+describe('isNotFoundError', () => {
+  const msg = (tail: string) => `failed to get metadata of path: /wt/feature with error: ${tail}`;
+  it('is true only for ENOENT in the plugin\'s message', () => {
+    expect(isNotFoundError(msg('No such file or directory (os error 2)'))).toBe(true);
+    expect(isNotFoundError(new Error(msg('No such file or directory (os error 2)')))).toBe(true);
+  });
+  it('is false for permission errors, scope refusals and anything else', () => {
+    expect(isNotFoundError(msg('Permission denied (os error 13)'))).toBe(false);
+    expect(isNotFoundError(msg('Operation not permitted (os error 1)'))).toBe(false);
+    expect(isNotFoundError(msg('Not a directory (os error 20)'))).toBe(false);
+    expect(isNotFoundError('forbidden path: /wt/feature')).toBe(false);
+    expect(isNotFoundError(undefined)).toBe(false);
+    // The words in the path itself do not count.
+    expect(isNotFoundError('failed to get metadata of path: /x (os error 2) with error: Permission denied (os error 13)')).toBe(false);
+  });
+});
+
+describe('ackLabel when the folder is already gone', () => {
+  it('talks about the branch, not a worktree, when its commits are unknown', () => {
+    const w = { files: [], ahead: null, aheadBase: 'main', head: null };
+    expect(ackLabel(w, { deleteBranch: true }, 'feature')).toBe(
+      'I understand Albedo could not check whether feature has commits that exist nowhere else, and that deleting it may lose them.',
+    );
+    // Unchanged for a folder that is there.
+    expect(ackLabel(w, { deleteBranch: true })).toContain('could not check what is in this worktree');
+  });
+  it('names the count as before when it is known', () => {
+    const w = { files: [], ahead: 2, aheadBase: 'main', head: null };
+    expect(ackLabel(w, { deleteBranch: true }, 'feature')).toBe(
+      'I understand 2 commit(s) not merged into main will be permanently lost.',
+    );
+  });
+});
+
+describe('undoCreateWorktree when the prune fails', () => {
+  it('does not say the folder was left on disk', async () => {
+    installPresent(({ args }) => {
+      if (args[0] === 'worktree' && args[1] === 'list') return { code: 0, stdout: 'worktree /repo\n', stderr: '' };
+      if (args[0] === 'worktree' && args[1] === 'prune') return { code: 1, stdout: '', stderr: 'error: cannot lock' };
+      return undefined;
+    });
+    const left = await undoCreateWorktree({ repoPath: '/repo', baseBranch: 'main', branch: 'fix', path: '/wt/gone' });
+    expect(left).toContain('The worktree folder /wt/gone is gone, but git could not prune its record of it');
+    expect(left).not.toContain('left on disk');
   });
 });
 

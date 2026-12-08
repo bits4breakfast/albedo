@@ -493,7 +493,7 @@ export function ArchiveTaskDialog({
 
             {option(
               'remove-keep-branch',
-              'Remove the Worktree, Keep the Branch',
+              probe.gone ? 'Prune the Worktree, Keep the Branch' : 'Remove the Worktree, Keep the Branch',
               <>
                 {probe.gone ? (
                   <>
@@ -522,7 +522,7 @@ export function ArchiveTaskDialog({
 
             {canDeleteBranch && option(
               'remove-delete-branch',
-              'Remove the Worktree and Delete the Branch',
+              probe.gone ? 'Prune the Worktree and Delete the Branch' : 'Remove the Worktree and Delete the Branch',
               <>
                 Also runs <span className="wt-mono">git branch -d</span>
                 {!probe.createdBranch ? (
@@ -546,9 +546,14 @@ export function ArchiveTaskDialog({
 
             {option(
               'keep-worktree',
-              deleting
-                ? 'Delete the Task Only, Leave the Worktree on Disk'
-                : 'Archive Only, Leave the Worktree on Disk',
+              // Nothing is left on disk to leave there (#485).
+              probe.gone
+                ? deleting
+                  ? 'Delete the Task Only'
+                  : 'Archive Only'
+                : deleting
+                  ? 'Delete the Task Only, Leave the Worktree on Disk'
+                  : 'Archive Only, Leave the Worktree on Disk',
               probe.gone ? (
                 <>
                   No git commands run. The folder is already gone, so nothing is left on
@@ -602,8 +607,10 @@ export function ArchiveTaskDialog({
                 {probe.ahead} commit(s) on {task.branch} are not merged into{' '}
                 <span className="wt-mono">{probe.aheadBase}</span>.
               </strong>{' '}
-              Deleting the branch discards them — they are not in the working tree, so the file list
-              above does not cover them. Keep the branch instead and nothing committed is lost.
+              {probe.gone
+                ? 'Deleting the branch discards them.'
+                : 'Deleting the branch discards them — they are not in the working tree, so the file list above does not cover them.'}{' '}
+              Keep the branch instead and nothing committed is lost.
             </div>
           )}
 
@@ -636,7 +643,7 @@ export function ArchiveTaskDialog({
                 disabled={busy}
                 onChange={(e) => setAck(e.target.checked)}
               />
-              <span>{ackLabel(risk, { deleteBranch })}</span>
+              <span>{ackLabel(risk, { deleteBranch }, probe.gone ? task.branch : undefined)}</span>
             </label>
           )}
 
@@ -670,7 +677,9 @@ export function ArchiveTaskDialog({
               : !owned
                 ? 'Albedo only forgets the task. Your files and your branch are untouched.'
               : removing
-                ? `The worktree is removed first; the task is ${deleting ? 'deleted' : 'archived'} only if that succeeds.`
+                ? probe.gone
+                  ? `Git's record of the worktree is pruned first; the task is ${deleting ? 'deleted' : 'archived'} only if that succeeds.`
+                  : `The worktree is removed first; the task is ${deleting ? 'deleted' : 'archived'} only if that succeeds.`
                 : `The task is ${deleting ? 'deleted' : 'archived'}. The worktree is left exactly as it is.`}
           </span>
           <span className="wt-foot-spacer" />

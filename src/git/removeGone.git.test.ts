@@ -6,7 +6,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, statSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -14,10 +14,10 @@ import {
   GitError,
   removeWorktree,
   setGitRunner,
-  setPathExistsProbe,
+  setPathPresenceProbe,
   worktreeAlreadyGone,
   type GitRunner,
-  type PathExistsProbe,
+  type PathPresenceProbe,
 } from './worktree';
 
 const ENV = {
@@ -32,7 +32,7 @@ const ENV = {
 
 let root = '';
 let restoreRunner: GitRunner | null = null;
-let restoreProbe: PathExistsProbe | null = null;
+let restoreProbe: PathPresenceProbe | null = null;
 
 function sh(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: ENV });
@@ -48,12 +48,21 @@ function useRealGit(): void {
       return { code: e.status ?? 1, stdout: e.stdout ?? '', stderr: e.stderr ?? '' };
     }
   });
-  restoreProbe = setPathExistsProbe(async (p) => existsSync(p));
+  // Like the app's probe: absent only when the OS says not found.
+  restoreProbe = setPathPresenceProbe(async (p) => {
+    try {
+      statSync(p);
+      return true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw e;
+    }
+  });
 }
 
 afterEach(() => {
   if (restoreRunner) setGitRunner(restoreRunner);
-  if (restoreProbe) setPathExistsProbe(restoreProbe);
+  if (restoreProbe) setPathPresenceProbe(restoreProbe);
   restoreRunner = null;
   restoreProbe = null;
   if (root) rmSync(root, { recursive: true, force: true });

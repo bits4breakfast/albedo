@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { decideMove, runMove, type MoveFacts, type MovePlan } from './moveTask';
-import { setGitRunner, setPathExistsProbe, type GitResult } from './worktree';
+import { setGitRunner, setPathExistsProbe, setPathPresenceProbe, type GitResult } from './worktree';
 
 const task = {
   id: 7,
@@ -98,9 +98,11 @@ describe('runMove', () => {
       return { code: 0, stdout: '', stderr: '' };
     });
     const prevProbe = setPathExistsProbe(async (path) => onDisk.has(path));
+    const prevPresence = setPathPresenceProbe(async (path) => onDisk.has(path));
     restore = () => {
       setGitRunner(prevRunner);
       setPathExistsProbe(prevProbe);
+      setPathPresenceProbe(prevPresence);
     };
     return calls;
   }
