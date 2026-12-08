@@ -1291,7 +1291,11 @@ export interface WorkProbe {
  * working tree". Never throws.
  */
 export async function worktreeAlreadyGone(repoPath: string, path: string): Promise<boolean> {
-  const norm = normalizePath(path);
+  // Without the macOS firmlinks (/tmp -> /private/tmp): stat the path we were
+  // given. Under jsdom detectPlatform does not report linux, so the mapping
+  // would name a parent that does not exist there; on macOS both name the
+  // same directory.
+  const norm = normalizePath(path, false);
   const cut = norm.lastIndexOf('/');
   if (cut < 0 || norm === '/') return false;
   const parent = cut === 0 ? '/' : norm.slice(0, cut);

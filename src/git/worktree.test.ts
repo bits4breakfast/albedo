@@ -1478,6 +1478,18 @@ describe('undoCreateWorktree when the prune fails', () => {
 });
 
 describe('worktreeAlreadyGone', () => {
+  it('probes the parent of the path it was given, without macOS firmlinks', async () => {
+    install(({ args }) => (args[1] === 'list' ? { code: 0, stdout: 'worktree /repo\n', stderr: '' } : undefined));
+    const probed: string[] = [];
+    setPathPresenceProbe(async (p) => {
+      probed.push(p);
+      return p === '/tmp/wt/feature' ? 'absent' : 'directory';
+    });
+    expect(await worktreeAlreadyGone('/repo', '/tmp/wt/feature')).toBe(true);
+    // Never /private/tmp/wt, which on Linux does not exist.
+    expect(probed).toEqual(['/tmp/wt/feature', '/tmp/wt']);
+  });
+
   it('is false for a folder that is there, without asking git', async () => {
     const calls = install(() => undefined, ['/wt/feature']);
     expect(await worktreeAlreadyGone('/repo', '/wt/feature')).toBe(false);
