@@ -183,6 +183,11 @@ Mistakes that were made here once, so nobody makes them twice. Each entry says w
   - A dialog's confirm awaits every step it triggers, git and row alike, and shows a failure of any of them in the dialog, saying which step failed; the button becomes usable again, and a retry does not redo a step that already succeeded.
   - A failure the user saw nothing of is also logged under `~/.albedo/logs/` (`appendAlbedoLog`), so the cause can be read after the fact.
 
+- **A cleanup that refused because its target was already gone.** Owner-reported (#485): a task whose worktree folder had been deleted outside Albedo could not be deleted or archived. Delete Task showed git's `fatal: '<path>' is not a working tree` (exit 128), and only "Delete the Task Only" got past it. `removeWorktree` always ran `git worktree remove -- <path>`; once git has forgotten the path (a prune, or the user's own `git worktree prune`) that command refuses, though there is nothing left to remove. The dialog also probed the missing folder, showed its state as unknown and asked for a tick about files that could not exist. **Rule:**
+  - A cleanup step whose target is already gone counts as done. "Gone" is two facts, both read: nothing on disk at the path, and git's own `git worktree list --porcelain` not listing it, or listing it `prunable` (`worktreeAlreadyGone`, `src/git/worktree.ts`). Then only `git worktree prune` runs, before the branch step, whose `-d`/`-D` rules are unchanged.
+  - A path the existence probe cannot answer for, a listing that fails, or a listing that still shows the worktree live is never gone: those go through `git worktree remove` and fail as before.
+  - The dialog says the folder is gone and asks only about the branch (`probeBranchAtRisk`), never for a tick about work that cannot exist.
+
 ## Data and contracts
 
 - **`schema.sql` is migration v1 and is never edited.** tauri-plugin-sql checksums applied migrations. New columns go in a new numbered migration, registered in `src-tauri/src/lib.rs`.

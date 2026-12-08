@@ -28,6 +28,8 @@ import {
   branchCreatedWithTask,
   parseBranchCreation,
   removeWorktree,
+  probeBranchAtRisk,
+  worktreeAlreadyGone,
   riskGrew,
   taskCreatedBranch,
   mayDeleteTaskBranch,
@@ -939,11 +941,19 @@ describe('riskGrew', () => {
   });
 });
 
+/**
+ * {@link install}, with the worktree folders these tests remove present on
+ * disk: a missing one is removed by pruning alone (#485), tested on its own.
+ */
+function installPresent(replies: (call: Call) => GitResult | undefined) {
+  return install(replies, ['/wt', '/Users/m/agents/repo/fix']);
+}
+
 describe('undoCreateWorktree', () => {
   const opts = { repoPath: '/repo', baseBranch: 'main', branch: 'fix', path: '/wt' };
 
   it('removes the worktree unforced and deletes a branch it cut with -d', async () => {
-    const calls = install(() => ({ code: 0, stdout: '', stderr: '' }));
+    const calls = installPresent(() => ({ code: 0, stdout: '', stderr: '' }));
     expect(await undoCreateWorktree(opts)).toBeNull();
     expect(mutating(calls)).toEqual([
       ['worktree', 'remove', '--', '/wt'],
@@ -953,7 +963,7 @@ describe('undoCreateWorktree', () => {
   });
 
   it('never deletes a branch that already existed', async () => {
-    const calls = install(() => ({ code: 0, stdout: '', stderr: '' }));
+    const calls = installPresent(() => ({ code: 0, stdout: '', stderr: '' }));
     expect(await undoCreateWorktree({ ...opts, useExistingBranch: true })).toBeNull();
     expect(mutating(calls)).toEqual([
       ['worktree', 'remove', '--', '/wt'],
@@ -962,7 +972,7 @@ describe('undoCreateWorktree', () => {
   });
 
   it('says what was left behind instead of forcing', async () => {
-    install(({ args }) =>
+    installPresent(({ args }) =>
       args[0] === 'status' ? { code: 0, stdout: '?? new.txt\u0000', stderr: '' } : undefined,
     );
     const left = await undoCreateWorktree(opts);
@@ -971,7 +981,7 @@ describe('undoCreateWorktree', () => {
   });
 
   it('names a branch -d refused to delete', async () => {
-    install(({ args }) =>
+    installPresent(({ args }) =>
       args[0] === 'branch'
         ? { code: 1, stdout: '', stderr: "error: the branch 'fix' is not fully merged" }
         : undefined,
@@ -1040,7 +1050,7 @@ describe('removeWorktree', () => {
   const statusArgs = ['status', '--porcelain=v1', '-z', '--untracked-files=all'];
 
   it('refuses a dirty worktree without force, and never reaches `worktree remove`', async () => {
-    const calls = install(({ args }) =>
+    const calls = installPresent(({ args }) =>
       args[0] === 'status' ? { code: 0, stdout: '?? notes.md\u0000', stderr: '' } : undefined,
     );
     const err = await removeWorktree({
@@ -1056,7 +1066,7 @@ describe('removeWorktree', () => {
   });
 
   it('removes, deletes the branch and prunes -- in that order', async () => {
-    const calls = install(() => ({ code: 0, stdout: '', stderr: '' }));
+    const calls = installPresent(() => ({ code: 0, stdout: '', stderr: '' }));
     await removeWorktree({
       repoPath: '/repo',
       path: '/Users/m/agents/repo/fix',
@@ -1073,7 +1083,7 @@ describe('removeWorktree', () => {
   });
 
   it('uses --force and -D only when forced, and skips the dirty check', async () => {
-    const calls = install(probeReplies({ files: '', ahead: 0 }));
+    const calls = installPresent(probeReplies({ files: '', ahead: 0 }));
     await removeWorktree({
       repoPath: '/repo',
       path: '/wt',
@@ -1090,7 +1100,7 @@ describe('removeWorktree', () => {
   });
 
   it('leaves the branch alone when deleteBranch is false', async () => {
-    const calls = install(probeReplies({ files: '', ahead: 0 }));
+    const calls = installPresent(probeReplies({ files: '', ahead: 0 }));
     await removeWorktree({
       repoPath: '/repo',
       path: '/wt',
@@ -1108,7 +1118,7 @@ describe('removeWorktree', () => {
   // --- the acknowledgement is only good for what it described -------------
 
   it('refuses to force without the acknowledged state, before spawning anything', async () => {
-    const calls = install(() => ({ code: 0, stdout: '', stderr: '' }));
+    const calls = installPresent(() => ({ code: 0, stdout: '', stderr: '' }));
     await expect(
       removeWorktree({ repoPath: '/repo', path: '/wt', branch: 'fix', force: true, deleteBranch: true }),
     ).rejects.toThrow(/without the acknowledged state/);
@@ -1117,7 +1127,7 @@ describe('removeWorktree', () => {
 
   it('aborts when Claude committed after the tick, and hands back the new facts', async () => {
     // Acknowledged: 1 dirty file, 0 unmerged. Now: 3 commits, HEAD moved.
-    const calls = install(probeReplies({ files: '', ahead: 3, head: HEAD_B }));
+    const calls = installPresent(probeReplies({ files: '', ahead: 3, head: HEAD_B }));
     const err = await removeWorktree({
       repoPath: '/repo',
       path: '/wt',
@@ -1135,7 +1145,7 @@ describe('removeWorktree', () => {
   });
 
   it('aborts when a new uncommitted file appeared after the tick', async () => {
-    const calls = install(probeReplies({ files: ' M a.ts\u0000?? b.ts\u0000', ahead: 0 }));
+    const calls = installPresent(probeReplies({ files: ' M a.ts\u0000?? b.ts\u0000', ahead: 0 }));
     const err = await removeWorktree({
       repoPath: '/repo',
       path: '/wt',
@@ -1149,7 +1159,7 @@ describe('removeWorktree', () => {
   });
 
   it('proceeds when the work only shrank (the dirty file was committed, branch kept)', async () => {
-    const calls = install(probeReplies({ files: '', ahead: 1, head: HEAD_B }));
+    const calls = installPresent(probeReplies({ files: '', ahead: 1, head: HEAD_B }));
     await removeWorktree({
       repoPath: '/repo',
       path: '/wt',
@@ -1162,7 +1172,7 @@ describe('removeWorktree', () => {
   });
 
   it('aborts when status became unreadable after the tick', async () => {
-    const calls = install(probeReplies({ files: null, ahead: 0 }));
+    const calls = installPresent(probeReplies({ files: null, ahead: 0 }));
     const err = await removeWorktree({
       repoPath: '/repo',
       path: '/wt',
@@ -1176,7 +1186,7 @@ describe('removeWorktree', () => {
   });
 
   it('surfaces an unmerged-branch failure but still prunes', async () => {
-    const calls = install(({ args }) =>
+    const calls = installPresent(({ args }) =>
       args[0] === 'branch'
         ? { code: 1, stdout: '', stderr: "error: the branch 'fix' is not fully merged" }
         : undefined,
@@ -1192,9 +1202,9 @@ describe('removeWorktree', () => {
     expect(calls.map((c) => c.args)).toContainEqual(['worktree', 'prune']);
   });
 
-  it('proceeds when the worktree directory has already vanished', async () => {
-    // `git status` fails because the path is gone; removal must still be tried.
-    const calls = install(({ args }) =>
+  it('still runs `worktree remove` when status fails on a folder that is there', async () => {
+    // The folder exists, so it is not "already gone" (#485) whatever status says.
+    const calls = installPresent(({ args }) =>
       args[0] === 'status'
         ? { code: 128, stdout: '', stderr: 'fatal: not a git repository' }
         : undefined,
@@ -1214,7 +1224,7 @@ describe('removeWorktree', () => {
   });
 
   it('refuses an option-like path or branch before spawning anything', async () => {
-    const calls = install(() => ({ code: 0, stdout: '', stderr: '' }));
+    const calls = installPresent(() => ({ code: 0, stdout: '', stderr: '' }));
     await expect(
       removeWorktree({
         repoPath: '/repo',
@@ -1234,6 +1244,192 @@ describe('removeWorktree', () => {
       }),
     ).rejects.toThrow(/Invalid branch name/);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('removeWorktree when the folder is already gone (#485)', () => {
+  const MAIN = ['worktree /repo', `HEAD ${HEAD_A}`, 'branch refs/heads/main', ''];
+  const listing = (extra: string[] = []) => [...MAIN, ...extra].join('\n');
+  const PRUNABLE = [
+    'worktree /wt/feature',
+    `HEAD ${HEAD_B}`,
+    'branch refs/heads/feature',
+    'prunable gitdir file points to non-existent location',
+    '',
+  ];
+  const LIVE = ['worktree /wt/feature', `HEAD ${HEAD_B}`, 'branch refs/heads/feature', ''];
+  const opts = { repoPath: '/repo', path: '/wt/feature', branch: 'feature', force: false, deleteBranch: true };
+
+  /** Git replies: the listing, a branch `ahead` of main, and `over` first. */
+  function replies(list: string, o: { ahead?: number; over?: (c: Call) => GitResult | undefined } = {}) {
+    return (c: Call): GitResult | undefined => {
+      const r = o.over?.(c);
+      if (r) return r;
+      const { args } = c;
+      if (args[0] === 'worktree' && args[1] === 'list') return { code: 0, stdout: list, stderr: '' };
+      if (args[0] === 'rev-parse' && args.includes('feature@{u}')) {
+        return { code: 128, stdout: '', stderr: "fatal: no upstream configured for branch 'feature'" };
+      }
+      if (args[0] === 'rev-list') return { code: 0, stdout: `${o.ahead ?? 0}\n`, stderr: '' };
+      if (args[0] === 'rev-parse' && args.includes('refs/heads/feature')) {
+        return { code: 0, stdout: `${HEAD_B}\n`, stderr: '' };
+      }
+      return undefined;
+    };
+  }
+  const changes = (calls: Call[]) =>
+    calls.map((c) => c.args).filter((a) => (a[0] === 'worktree' && a[1] !== 'list') || a[0] === 'branch');
+
+  it('prunes and deletes the branch when git no longer lists the missing folder', async () => {
+    const calls = install(replies(listing()));
+    await removeWorktree(opts);
+    expect(calls.map((c) => [c.cwd, ...c.args])).toEqual([
+      ['/repo', 'worktree', 'list', '--porcelain'],
+      ['/repo', 'worktree', 'prune'],
+      ['/repo', 'branch', '-d', '--', 'feature'],
+    ]);
+  });
+
+  it('does the same when git lists it as prunable, and keeps the branch when asked', async () => {
+    const calls = install(replies(listing(PRUNABLE)));
+    await removeWorktree({ ...opts, deleteBranch: false });
+    expect(changes(calls)).toEqual([['worktree', 'prune']]);
+    expect(calls.some((c) => c.args[0] === 'status')).toBe(false);
+  });
+
+  it('matches the listing by path the way reconcile does', async () => {
+    const calls = install(replies(listing(PRUNABLE)));
+    await removeWorktree({ ...opts, path: '/wt//feature/', deleteBranch: false });
+    expect(changes(calls)).toEqual([['worktree', 'prune']]);
+  });
+
+  it('never treats a folder it cannot probe as gone', async () => {
+    const calls = install(
+      replies(listing(), {
+        over: ({ args }) =>
+          args[0] === 'worktree' && args[1] === 'remove'
+            ? { code: 128, stdout: '', stderr: "fatal: '/wt/feature' is not a working tree" }
+            : undefined,
+      }),
+    );
+    setPathExistsProbe(async () => {
+      throw new Error('forbidden path: /wt/feature');
+    });
+    const err = await removeWorktree(opts).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GitError);
+    expect((err as GitError).message).toContain('is not a working tree');
+    expect(changes(calls)).toEqual([['worktree', 'remove', '--', '/wt/feature']]);
+    expect(calls.some((c) => c.args[1] === 'list')).toBe(false);
+  });
+
+  it('goes through `worktree remove` when git still lists the missing folder as live', async () => {
+    const calls = install(replies(listing(LIVE)));
+    await removeWorktree({ ...opts, deleteBranch: false });
+    expect(changes(calls)).toEqual([
+      ['worktree', 'remove', '--', '/wt/feature'],
+      ['worktree', 'prune'],
+    ]);
+  });
+
+  it('goes through `worktree remove` when the listing itself fails', async () => {
+    const calls = install(
+      replies(listing(), {
+        over: ({ args }) =>
+          args[1] === 'list' ? { code: 128, stdout: '', stderr: 'fatal: not a git repository' } : undefined,
+      }),
+    );
+    await removeWorktree({ ...opts, deleteBranch: false });
+    expect(changes(calls)[0]).toEqual(['worktree', 'remove', '--', '/wt/feature']);
+  });
+
+  it('deletes no branch when there is none', async () => {
+    const calls = install(replies(listing()));
+    await removeWorktree({ ...opts, branch: null });
+    expect(changes(calls)).toEqual([['worktree', 'prune']]);
+  });
+
+  it('uses -D for a review copy, as today', async () => {
+    const calls = install(replies(listing()));
+    await removeWorktree({ ...opts, branchIsCopy: true });
+    expect(changes(calls)).toEqual([['worktree', 'prune'], ['branch', '-D', '--', 'feature']]);
+  });
+
+  it('uses -D when forced, after re-probing the branch in the repository', async () => {
+    const calls = install(replies(listing(), { ahead: 2 }));
+    await removeWorktree({
+      ...opts,
+      force: true,
+      acknowledged: { risk: { files: [], ahead: 2, aheadBase: 'main', head: HEAD_B }, baseBranch: 'main' },
+    });
+    expect(changes(calls)).toEqual([['worktree', 'prune'], ['branch', '-D', '--', 'feature']]);
+    // The re-probe asked the repository about the branch, not the missing folder.
+    expect(calls.some((c) => c.args[0] === 'rev-list')).toBe(true);
+    expect(calls.every((c) => c.cwd === '/repo')).toBe(true);
+  });
+
+  it('surfaces a branch -d refusal after pruning', async () => {
+    const calls = install(
+      replies(listing(), {
+        over: ({ args }) =>
+          args[0] === 'branch'
+            ? { code: 1, stdout: '', stderr: "error: the branch 'feature' is not fully merged" }
+            : undefined,
+      }),
+    );
+    const err = await removeWorktree(opts).catch((e: unknown) => e);
+    expect((err as GitError).kind).toBe('branch-not-merged');
+    expect(changes(calls)[0]).toEqual(['worktree', 'prune']);
+  });
+
+  it('refuses to force when the branch gained commits after the tick', async () => {
+    const calls = install(replies(listing(), { ahead: 3 }));
+    const err = await removeWorktree({
+      ...opts,
+      force: true,
+      acknowledged: { risk: { files: [], ahead: 2, aheadBase: 'main', head: HEAD_A }, baseBranch: 'main' },
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RiskChangedError);
+    expect((err as RiskChangedError).now).toMatchObject({ gone: true, risk: { ahead: 3, files: [] } });
+    expect(changes(calls)).toEqual([]);
+  });
+});
+
+describe('worktreeAlreadyGone', () => {
+  it('is false for a folder that is there, without asking git', async () => {
+    const calls = install(() => undefined, ['/wt/feature']);
+    expect(await worktreeAlreadyGone('/repo', '/wt/feature')).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe('probeBranchAtRisk', () => {
+  it('counts against the branch upstream when it has one, in the repository', async () => {
+    const calls = install(({ args }) => {
+      if (args.includes('feature@{u}')) return { code: 0, stdout: 'origin/feature\n', stderr: '' };
+      if (args[0] === 'rev-list') return { code: 0, stdout: '1\n', stderr: '' };
+      if (args.includes('refs/heads/feature')) return { code: 0, stdout: `${HEAD_B}\n`, stderr: '' };
+      return undefined;
+    });
+    expect(await probeBranchAtRisk('/repo', 'feature', 'main')).toEqual({
+      risk: { files: [], ahead: 1, aheadBase: 'origin/feature', head: HEAD_B },
+      filesError: null,
+      aheadError: null,
+      gone: true,
+    });
+    expect(calls.find((c) => c.args[0] === 'rev-list')?.args).toEqual([
+      'rev-list', '--count', 'origin/feature..refs/heads/feature', '--',
+    ]);
+    expect(calls.every((c) => c.cwd === '/repo')).toBe(true);
+  });
+
+  it('reports an unknown count instead of zero', async () => {
+    install(({ args }) =>
+      args[0] === 'rev-list' ? { code: 128, stdout: '', stderr: 'fatal: bad revision' } : undefined,
+    );
+    const p = await probeBranchAtRisk('/repo', 'feature', 'main');
+    expect(p.risk.ahead).toBeNull();
+    expect(p.aheadError).toContain('bad revision');
+    expect((await probeBranchAtRisk('/repo', null, 'main')).aheadError).toContain('No branch');
   });
 });
 

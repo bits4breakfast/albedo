@@ -18,7 +18,7 @@
  */
 
 import { assertValidRefName, isValidRefName } from './slug';
-import { expandTilde, normalizePath } from './reconcile';
+import { expandTilde, normalizePath, pathKey } from './reconcile';
 import { withoutAnthropicKeys } from '../lib/spawnEnv';
 
 // ---------------------------------------------------------------------------
@@ -1213,6 +1213,86 @@ export interface WorkProbe {
   risk: WorkAtRisk;
   filesError: string | null;
   aheadError: string | null;
+  /**
+   * The worktree folder is already gone ({@link worktreeAlreadyGone}), so the
+   * probe asked the repository about the branch instead, and `files` is empty
+   * because nothing uncommitted can exist. Absent means false.
+   */
+  gone?: boolean;
+}
+
+/**
+ * Whether the worktree at `path` is already gone: nothing is on disk there,
+ * and git either no longer lists it or lists it as `prunable` (#485).
+ *
+ * Both facts are required, and each must be read, not assumed. A path the
+ * existence probe cannot answer for (a scope refusal, an I/O error) is never
+ * gone; nor is one git still lists as a live worktree, nor one whose listing
+ * failed. Removing a gone worktree is then only `git worktree prune`: there is
+ * no folder for `git worktree remove` to delete, and once git has forgotten the
+ * path it refuses with "is not a working tree". Never throws.
+ */
+export async function worktreeAlreadyGone(repoPath: string, path: string): Promise<boolean> {
+  try {
+    if (await pathExists(path)) return false;
+  } catch {
+    return false;
+  }
+  try {
+    const r = await git(['worktree', 'list', '--porcelain'], repoPath);
+    if (r.code !== 0) return false;
+    const want = pathKey(path);
+    const listed = parseWorktreePorcelain(r.stdout).find((w) => pathKey(w.path) === want);
+    return listed === undefined || listed.prunable;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * {@link probeWorkAtRisk} for a worktree whose folder is already gone
+ * ({@link worktreeAlreadyGone}): nothing uncommitted can be lost, so `files`
+ * is empty, and the branch's unmerged commits are counted in the repository
+ * against the branch itself -- its upstream when it has one, else
+ * `baseBranch`, the same rule {@link unmergedCommits} applies to a worktree's
+ * HEAD. Never throws: what cannot be read is reported.
+ */
+export async function probeBranchAtRisk(
+  repoPath: string,
+  branch: string | null,
+  baseBranch: string | null,
+): Promise<WorkProbe> {
+  const risk: WorkAtRisk = { files: [], ahead: null, aheadBase: baseBranch, head: null };
+  let aheadError: string | null = null;
+  if (branch === null || !isValidRefName(branch)) {
+    aheadError = 'No branch to check, so unmerged commits are unknown.';
+  } else if (baseBranch === null) {
+    aheadError = 'No base branch to compare against, so unmerged commits are unknown.';
+  } else {
+    try {
+      const up = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', `${branch}@{u}`], repoPath);
+      const upstream = up.code === 0 ? parseUpstream(up.stdout) : null;
+      const args = ['rev-list', '--count', revRange(upstream ?? baseBranch, `refs/heads/${branch}`), '--'];
+      const r = await git(args, repoPath);
+      if (r.code !== 0) {
+        throw new GitError({ args, cwd: repoPath, code: r.code, stderr: r.stderr, stdout: r.stdout });
+      }
+      risk.ahead = parseCommitCount(r.stdout);
+      risk.aheadBase = upstream ?? baseBranch;
+    } catch (e) {
+      aheadError = e instanceof Error ? e.message : String(e);
+    }
+  }
+  if (branch !== null && isValidRefName(branch)) {
+    try {
+      const h = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repoPath);
+      const head = h.code === 0 ? h.stdout.trim() : '';
+      risk.head = /^[0-9a-f]{40,64}$/.test(head) ? head : null;
+    } catch {
+      risk.head = null;
+    }
+  }
+  return { risk, filesError: null, aheadError, gone: true };
 }
 
 /**
@@ -1396,18 +1476,40 @@ export interface RemoveWorktreeOptions {
  * runs, and {@link RiskChangedError} is thrown if it grew since it was
  * acknowledged. The window that remains is the few milliseconds between this
  * probe and `worktree remove`, rather than however long the dialog sat open.
+ *
+ * A worktree that is already gone ({@link worktreeAlreadyGone}) counts as
+ * removed: only `git worktree prune` runs, then the branch step under the same
+ * `-d`/`-D` rules. With `force`, the re-probe is then of the branch alone
+ * ({@link probeBranchAtRisk}).
  */
 export async function removeWorktree(o: RemoveWorktreeOptions): Promise<void> {
   assertNotOptionLike(o.path, 'worktree path');
   if (o.branch !== null) assertValidRefName(o.branch, 'branch');
 
-  if (o.force) {
-    if (!o.acknowledged) {
-      throw new Error('Refusing to force-remove a worktree without the acknowledged state to check against.');
-    }
-    const now = await probeWorkAtRisk(o.path, o.acknowledged.baseBranch);
+  if (o.force && !o.acknowledged) {
+    throw new Error('Refusing to force-remove a worktree without the acknowledged state to check against.');
+  }
+
+  // A folder already deleted outside Albedo, which git has forgotten or lists
+  // as prunable (#485). `worktree remove` would refuse ("is not a working
+  // tree"), and there is nothing on disk for it to remove anyway.
+  const gone = await worktreeAlreadyGone(o.repoPath, o.path);
+
+  if (o.force && o.acknowledged) {
+    const base = o.acknowledged.baseBranch;
+    const now = gone ? await probeBranchAtRisk(o.repoPath, o.branch, base) : await probeWorkAtRisk(o.path, base);
     const plan = { deleteBranch: o.deleteBranch && o.branch !== null };
     if (riskGrew(o.acknowledged.risk, now.risk, plan)) throw new RiskChangedError(now);
+  }
+
+  if (gone) {
+    // Prune first: until git forgets the worktree, it still counts the branch
+    // as checked out there, and `branch -d` refuses it.
+    await gitOk(['worktree', 'prune'], o.repoPath);
+    if (o.deleteBranch && o.branch) {
+      await gitOk(['branch', o.force || o.branchIsCopy ? '-D' : '-d', '--', o.branch], o.repoPath);
+    }
+    return;
   }
 
   if (!o.force) {

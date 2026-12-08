@@ -31,8 +31,10 @@ import {
   type WorkProbe,
   ackLabel,
   assessLoss,
+  probeBranchAtRisk,
   probeWorkAtRisk,
   removeWorktree,
+  worktreeAlreadyGone,
   mayDeleteTaskBranch,
 } from '../git/worktree';
 import { stopPhpantom } from '../lsp/phpantom';
@@ -104,6 +106,12 @@ interface Probe {
    * which case deleting the branch is simply not offered.
    */
   createdBranch: boolean;
+  /**
+   * The worktree folder is already gone and git has forgotten it or lists it
+   * as prunable (#485): nothing on disk can be lost, and removing it is only
+   * `git worktree prune`. The branch's commits still count.
+   */
+  gone: boolean;
   done: boolean;
 }
 
@@ -115,6 +123,7 @@ const EMPTY_PROBE: Probe = {
   aheadError: null,
   head: null,
   createdBranch: false,
+  gone: false,
   done: false,
 };
 
@@ -128,6 +137,7 @@ function fromWorkProbe(p: WorkProbe, createdBranch: boolean): Probe {
     aheadError: p.aheadError,
     head: p.risk.head ?? null,
     createdBranch,
+    gone: p.gone ?? false,
     done: true,
   };
 }
@@ -215,7 +225,12 @@ export function ArchiveTaskDialog({
     setProbe(EMPTY_PROBE);
     void (async () => {
       try {
-        const work = await probeWorkAtRisk(worktreePath, baseBranch || null);
+        // A folder deleted outside Albedo has nothing on disk to lose: ask the
+        // repository about the branch instead of a folder that is not there.
+        const gone = await worktreeAlreadyGone(repoPath, worktreePath);
+        const work = gone
+          ? await probeBranchAtRisk(repoPath, branch || null, baseBranch || null)
+          : await probeWorkAtRisk(worktreePath, baseBranch || null);
         const created = await mayDeleteTaskBranch({ repoPath, branch, createdAt, createdBranch });
         if (cancelled) return;
         const next = fromWorkProbe(work, created);
@@ -427,7 +442,9 @@ export function ArchiveTaskDialog({
                 {!probe.done
                   ? 'checking…'
                   : [
-                      probe.filesError
+                      probe.gone
+                        ? 'folder already gone'
+                        : probe.filesError
                         ? 'uncommitted changes unknown'
                         : fileCount > 0
                           ? `${fileCount} uncommitted change(s)`
@@ -478,9 +495,18 @@ export function ArchiveTaskDialog({
               'remove-keep-branch',
               'Remove the Worktree, Keep the Branch',
               <>
-                <span className="wt-mono">git worktree remove</span> then{' '}
-                <span className="wt-mono">git worktree prune</span>. Committed work stays reachable
-                on <span className="wt-mono">{task.branch}</span>.
+                {probe.gone ? (
+                  <>
+                    Only <span className="wt-mono">git worktree prune</span>, as the folder is
+                    already gone.
+                  </>
+                ) : (
+                  <>
+                    <span className="wt-mono">git worktree remove</span> then{' '}
+                    <span className="wt-mono">git worktree prune</span>.
+                  </>
+                )}{' '}
+                Committed work stays reachable on <span className="wt-mono">{task.branch}</span>.
               </>,
             )}
 
@@ -523,13 +549,28 @@ export function ArchiveTaskDialog({
               deleting
                 ? 'Delete the Task Only, Leave the Worktree on Disk'
                 : 'Archive Only, Leave the Worktree on Disk',
-              <>
-                No git commands run. <strong>The worktree stays at</strong>{' '}
-                <span className="wt-mono">{task.worktreePath}</span> and will be listed under
-                Orphaned in the reconcile view, where you can remove it later.
-              </>,
+              probe.gone ? (
+                <>
+                  No git commands run. The folder is already gone, so nothing is left on
+                  disk.
+                </>
+              ) : (
+                <>
+                  No git commands run. <strong>The worktree stays at</strong>{' '}
+                  <span className="wt-mono">{task.worktreePath}</span> and will be listed under
+                  Orphaned in the reconcile view, where you can remove it later.
+                </>
+              ),
             )}
           </div>
+          )}
+
+          {/* --- already gone: nothing on disk to lose (#485) ---------------- */}
+          {removing && probe.gone && (
+            <div className="wt-notice" data-tone="safe">
+              <strong>The worktree folder is already gone;</strong> nothing on disk will be
+              removed.
+            </div>
           )}
 
           {/* --- loss 1: the working tree ---------------------------------- */}
