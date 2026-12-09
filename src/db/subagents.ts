@@ -95,7 +95,9 @@ export interface SubagentRun {
   /**
    * Stopped, with background work of its own still running: it may resume on
    * its own when that work reports (#139). `status` is `idle` then: not at
-   * work, not live, and not counted as running anywhere.
+   * work, not live, and not counted as running anywhere. Never once the
+   * session has started afresh since it stopped (#490): that work died with
+   * the process.
    */
   waiting: boolean;
   firstTs: number;
@@ -296,6 +298,12 @@ export function buildRuns(
     marks?: ReadonlyMap<string, AgentMarks>;
     /** Per agent, its first row after {@link selfResumeAfter}'s stop. */
     selfResumedAt?: ReadonlyMap<string, number>;
+    /**
+     * When the session last started afresh (`sessionRestartedAt` in
+     * hookEvents.ts), or null when not seen. A "waiting" stop before it is
+     * over (#490).
+     */
+    restartedAt?: number | null;
     now?: number;
   } = {},
 ): SubagentRun[] {
@@ -339,6 +347,11 @@ export function buildRuns(
     // A stop stands until something resumes the agent: SendMessage after it,
     // or the agent's own rows after it (it went on by itself).
     const stop = lastStop !== null && (resumedAt === null || resumedAt <= lastStop.ts) ? lastStop : null;
+    // "Waiting on its own background work" promises that the same process
+    // notifies again. Once the session has started afresh since, that work
+    // is gone with the process, and no notification will ever come (#490).
+    const restartedAt = runs.restartedAt ?? null;
+    const outlived = stop !== null && restartedAt !== null && stop.ts < restartedAt;
     let status: TaskStatus;
     let waiting = false;
     let expiresAt: number | null = null;
@@ -348,7 +361,7 @@ export function buildRuns(
       // which reads as activity for RUNNING_WINDOW_MS -- but the notification
       // says outright that it is not.
       status = 'idle';
-      waiting = stop.waiting;
+      waiting = stop.waiting && !outlived;
     } else {
       // A subagent's tool call with no result yet is work in progress, not a
       // prompt: its permission requests reach the user through the parent
@@ -363,7 +376,7 @@ export function buildRuns(
       expiresAt = statusExpiresAt(rows, now, opts);
       // Went on by itself after "waiting", and is quiet again before the
       // next notification: still only waiting, as far as anything says.
-      waiting = status === 'idle' && stop !== null && stop.waiting;
+      waiting = status === 'idle' && stop !== null && stop.waiting && !outlived;
     }
 
     const runStartTs = Math.max(a.first_ts, resumedAt ?? -Infinity, runs.selfResumedAt?.get(a.agent_id) ?? -Infinity);
@@ -390,7 +403,14 @@ export function buildRuns(
 }
 
 /** Every subagent this session has spawned, newest activity first. */
-export async function listSubagents(sessionId: string, opts: { detail?: boolean } = {}): Promise<SubagentRun[]> {
+export async function listSubagents(
+  sessionId: string,
+  opts: {
+    detail?: boolean;
+    /** When the session last started afresh; see `buildRuns`. */
+    restartedAt?: number | null;
+  } = {},
+): Promise<SubagentRun[]> {
   if (!sessionId) return [];
   const db = await getDb();
   // The aggregate first, and alone: it walks messages_agent and touches no
@@ -418,7 +438,7 @@ export async function listSubagents(sessionId: string, opts: { detail?: boolean 
       if (typeof ts === 'number') selfResumedAt.set(a.agent_id, ts);
     }),
   );
-  const runs = buildRuns(agg ?? [], tail ?? [], openings ?? [], { marks, selfResumedAt });
+  const runs = buildRuns(agg ?? [], tail ?? [], openings ?? [], { marks, selfResumedAt, restartedAt: opts.restartedAt });
   if (opts.detail !== true) return runs;
   // Only for the agents the strip lists: live, or waiting on their own work.
   // A session that ran 80 agents is not read 80 times for the two at work.
