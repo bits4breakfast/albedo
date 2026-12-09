@@ -287,7 +287,9 @@ function BasePopover({
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return;
     const stops = Array.from(
-      ref.current?.querySelectorAll<HTMLElement>('input:not([disabled]), button:not([disabled])') ?? [],
+      ref.current?.querySelectorAll<HTMLElement>(
+        'input:not([disabled]):not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"])',
+      ) ?? [],
     );
     if (stops.length === 0) return;
     const at = stops.indexOf(document.activeElement as HTMLElement);

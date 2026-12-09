@@ -5,7 +5,12 @@
    arrow (5.17 / 5.38), as the "from" pill beside it does. The popover is the New Task branch picker's surface
    (worktree.css): --panel, the load-bearing --border-strong edge,
    --shadow-menu. The highlighted row is --panel-raised with an --accent edge;
-   the pointer moves the highlight, so there is no separate hover ground.
+   the moving pointer moves the highlight, so there is no separate hover
+   ground. The highlighted row carries its own Set Base (#489): a compact
+   .btn-primary, its label on its own fill, --on-accent on --accent-btn 6.63 /
+   5.29 and on --accent-btn-hover 7.93 / 6.22; disabled while saving, .btn's
+   --faint on the row's --panel-raised, 4.90 / 5.06, or on --panel, 5.94 /
+   6.02, once the highlight has moved on.
    Measured (light / dark), basePickerContrast.test.ts checks them:
      on --panel-raised, the worse row ground:
        --text-strong 16.00 / 14.45   --accent 5.32 / 6.62   --muted 5.89 / 6.50
@@ -121,6 +126,17 @@ button.main-ident-chip[aria-expanded='true'] { background: var(--panel-hover); c
   color: var(--accent);
   font-weight: 700;
 }
+/* It must not make its row taller: a row growing as the highlight arrives
+   moves the rows below under a still pointer. The negative margin takes the
+   button's height out of the row's (22 - 2 x 4 = 14px, under a text line). */
+.bp-set {
+  flex: 0 0 auto;
+  align-self: center;
+  height: 22px;
+  margin: -4px 0;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+}
 .bp-note {
   flex: 0 1 auto;
   min-width: 0;
@@ -154,3 +170,6 @@ button.main-ident-chip[aria-expanded='true'] { background: var(--panel-hover); c
   color: var(--muted);
 }
 .bp-preview[data-tone='error'] { color: var(--danger); }
+/* A save the database has not answered yet: the footer's text tier steps up
+   from --muted so it reads as news, not as the usual preview. */
+.bp-preview[data-tone='slow'] { color: var(--text); }
