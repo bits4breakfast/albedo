@@ -43,14 +43,24 @@ export interface BaseRow {
 type OwnTask = Pick<Task, 'id' | 'repoPath' | 'branch'>;
 type OtherTask = Pick<Task, 'id' | 'repoPath' | 'branch' | 'title' | 'kind' | 'status'>;
 
-/** Other tasks' branches in this task's repository, each branch once. */
-export function siblingBranches(own: OwnTask, tasks: readonly OtherTask[]): SiblingBranch[] {
+/** Every branch name the repository has, local or on a remote (`origin/x` -> `x`). */
+export function branchNamesOf(list: Pick<BranchList, 'locals' | 'remoteRefs' | 'remotes'>): Set<string> {
+  return new Set([...list.locals, ...list.remoteRefs.map((r) => localCheckoutFor(r, list).branch)]);
+}
+
+/**
+ * Other tasks' branches in this task's repository, each branch once, and only
+ * those that exist (`exists`, from {@link branchNamesOf}): a task whose branch
+ * was deleted has nothing to measure against.
+ */
+export function siblingBranches(own: OwnTask, tasks: readonly OtherTask[], exists?: ReadonlySet<string>): SiblingBranch[] {
   const repo = normalizePath(own.repoPath);
   const seen = new Set<string>([own.branch]);
   const out: SiblingBranch[] = [];
   for (const t of tasks) {
     if (t.id === own.id || t.kind === 'chat' || t.status === 'archived' || t.branch === '') continue;
     if (normalizePath(t.repoPath) !== repo || seen.has(t.branch)) continue;
+    if (exists && !exists.has(t.branch)) continue;
     seen.add(t.branch);
     out.push({ branch: t.branch, title: t.title });
   }

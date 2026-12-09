@@ -24,6 +24,7 @@ import { canFollowUp } from './followUp';
 import { sendToSession } from './transcript/send';
 import { normalizePath } from '../git/reconcile';
 import { isUpdating } from '../guide/copyUpdate';
+import { baseIsPickable } from './mergeTarget';
 
 /**
  * What App does for an action that needs its state (a dialog, the
@@ -244,13 +245,9 @@ export function taskMenuItems(
         onSelect: () => void navigator.clipboard?.writeText(task.worktreePath).catch(() => {}),
       },
       // What the branch merges into (#487): the chip's popover -- the picker,
-      // or, once there is a PR, where its base is changed. A chat has no
-      // branch; a review task's base is the reviewed PR's; an archived task
-      // is not measured any more.
-      !chat &&
-        !task.reviewUrl &&
-        task.branch !== '' &&
-        task.status !== 'archived' &&
+      // or, once there is a PR, where its base is changed. Offered where the
+      // chip offers it (`baseIsPickable`).
+      baseIsPickable(task) &&
         changeBase && {
           id: 'change-base',
           label: 'Change Base…',

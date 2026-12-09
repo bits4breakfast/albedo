@@ -47,6 +47,7 @@ import {
   focusNotes,
   keepLastRead,
   keepPlace,
+  lastReadBaseOf,
   lastReadOf,
   loadGuide,
   loadReviewed,
@@ -139,8 +140,11 @@ export default function GuidePane({ task, active }: GuidePaneProps): ReactNode {
   // Coming back to a task (#199): its last read shows at once, and is read
   // again behind it, as on every return to the tab.
   const [read, setLoad] = useState<Load>(() => {
-    const last = lastReadOf(task.id);
-    return last ? { kind: 'ready', data: last, taskId: task.id, remembered: true } : { kind: 'loading' };
+    // Not a read against another base (#487): that is of other changes.
+    const last = lastReadOf(task.id, measuredBase);
+    return last
+      ? { kind: 'ready', data: last, taskId: task.id, remembered: true, against: lastReadBaseOf(task.id) }
+      : { kind: 'loading' };
   });
   const [again, setAgain] = useState(0);
   // The project's Guide defaults (#295), Albedo's without a project.
@@ -169,7 +173,7 @@ export default function GuidePane({ task, active }: GuidePaneProps): ReactNode {
     loadBranchDiff(task.worktreePath, measuredBase, (rel) => readWorkingFile(task.worktreePath, rel))
       .then((data) => {
         if (!live) return;
-        keepLastRead(id, data);
+        keepLastRead(id, data, against);
         setLoad({ kind: 'ready', data, taskId: id, against });
       })
       .catch((err: unknown) => {
@@ -237,7 +241,7 @@ export default function GuidePane({ task, active }: GuidePaneProps): ReactNode {
     const base = measuredBase;
     void loadBranchDiff(task.worktreePath, base, (rel) => readWorkingFile(task.worktreePath, rel))
       .then((fresh) => {
-        keepLastRead(id, fresh);
+        keepLastRead(id, fresh, base);
         setLoad({ kind: 'ready', data: fresh, taskId: id, against: base });
         return { d: fresh.diff, head: fresh.head ?? null };
       })

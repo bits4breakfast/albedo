@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrStatus } from '../gh/prStatus';
-import { branchTooltip, measuredBase, mergeTarget } from './mergeTarget';
+import { baseIsPickable, branchTooltip, measuredBase, mergeTarget } from './mergeTarget';
 
 const work = { kind: 'work' as const, branch: 'fix-login', baseBranch: 'main' };
 const pr = (baseRefName: string) => ({ number: 12, baseRefName }) as PrStatus;
@@ -62,8 +62,28 @@ describe('branchTooltip', () => {
   });
 
   it('offers no change on a review task, whose base is the reviewed PR’s', () => {
-    expect(branchTooltip('review/9', { base: 'main', from: 'task' }, null, true)).toBe(
+    expect(branchTooltip('review/9', { base: 'main', from: 'task' }, null, 'review')).toBe(
       'Branch review/9, measured against main, the base of the pull request under review',
     );
+  });
+});
+
+describe('baseIsPickable (#487)', () => {
+  const live = { kind: 'work' as const, branch: 'fix-login', baseBranch: 'main', status: 'idle' as const, reviewUrl: null };
+
+  it('is a live work task on a branch other than its base', () => {
+    expect(baseIsPickable(live)).toBe(true);
+  });
+
+  it('is not a chat, a review task, an archived task, one with no branch, or one on its base itself', () => {
+    expect(baseIsPickable({ ...live, kind: 'chat', branch: '' })).toBe(false);
+    expect(baseIsPickable({ ...live, reviewUrl: 'https://github.com/acme/app/pull/9' })).toBe(false);
+    expect(baseIsPickable({ ...live, status: 'archived' })).toBe(false);
+    expect(baseIsPickable({ ...live, branch: '' })).toBe(false);
+    expect(baseIsPickable({ ...live, branch: 'main' })).toBe(false);
+  });
+
+  it('says nothing about a click where the base is fixed', () => {
+    expect(branchTooltip('main', { base: 'main', from: 'task' }, null, 'fixed')).toBe('Branch main, merging into main');
   });
 });

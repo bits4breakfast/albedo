@@ -33,15 +33,26 @@ describe('probeReviewWork', () => {
     await Promise.all([probeReviewWork(t, 100), probeReviewWork(t, 100)]);
     await probeReviewWork(t, 100);
     expect(calls).toEqual([1]);
-    expect(getReviewWork(1, 100)).toBe(true);
+    expect(getReviewWork(t, 100)).toBe(true);
   });
 
   it('has no answer for a later finish until it is asked again', async () => {
     await probeReviewWork(t, 100);
-    expect(getReviewWork(1, 200)).toBeUndefined();
+    expect(getReviewWork(t, 200)).toBeUndefined();
     await probeReviewWork(t, 200);
     expect(calls).toEqual([1, 1]);
-    expect(getReviewWork(1, 200)).toBe(true);
+    expect(getReviewWork(t, 200)).toBe(true);
+  });
+
+  it('asks again once the task’s base changes, and never hands the old base’s answer (#487)', async () => {
+    await probeReviewWork(t, 100);
+    const moved = { ...t, baseBranch: 'add-export' };
+    expect(getReviewWork(moved, 100)).toBeUndefined();
+    await probeReviewWork(moved, 100);
+    expect(calls).toEqual([1, 1]);
+    expect(getReviewWork(moved, 100)).toBe(true);
+    // The old base's answer is gone, not kept beside it.
+    expect(getReviewWork(t, 100)).toBeUndefined();
   });
 
   it('reads a failed probe as "cannot say", never as work', async () => {
@@ -49,7 +60,7 @@ describe('probeReviewWork', () => {
       throw new Error('worktree gone');
     });
     await probeReviewWork(t, 100);
-    expect(getReviewWork(1, 100)).toBeNull();
+    expect(getReviewWork(t, 100)).toBeNull();
   });
 
   it('runs one probe at a time', async () => {
@@ -64,6 +75,6 @@ describe('probeReviewWork', () => {
     });
     await Promise.all([1, 2, 3].map((id) => probeReviewWork({ ...t, id }, 100)));
     expect(most).toBe(1);
-    expect(getReviewWork(3, 100)).toBe(false);
+    expect(getReviewWork({ ...t, id: 3 }, 100)).toBe(false);
   });
 });

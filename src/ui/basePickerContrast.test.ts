@@ -40,7 +40,8 @@ const TEXT: Record<string, string[]> = {
   '--panel': ['--text', '--text-strong', '--muted', '--faint', '--accent', '--danger'],
   '--panel-raised': ['--text-strong', '--muted', '--accent'],
   '--panel-inset': ['--text', '--faint'],
-  '--panel-hover': ['--muted', '--text'],
+  // The chip hovered or open: its text, and the --faint arrow drawn on it.
+  '--panel-hover': ['--muted', '--text', '--faint'],
 };
 
 describe('the base picker (#487)', () => {
@@ -49,6 +50,13 @@ describe('the base picker (#487)', () => {
     expect(picker).toMatch(/\.bp-row\[aria-selected='true'\] \{[^}]*background: var\(--panel-raised\)/);
     expect(picker).toMatch(/\.bp-search \{[^}]*background-color: var\(--panel-inset\)/);
     expect(picker).toMatch(/button\.main-ident-chip:hover,[^{]*\{ background: var\(--panel-hover\)/);
+    // The arrow keeps --faint on the hovered chip, measured above.
+    expect(css).toMatch(/\.main-ident-arrow \{[^}]*color: var\(--faint\)/);
+    // Below every modal: a light popover never paints over a dialog.
+    const z = Number(/\.bp-pop \{[^}]*z-index: (\d+)/.exec(picker)?.[1]);
+    const overlay = readFileSync(new URL('./worktree.css', import.meta.url), 'utf8');
+    const modalZ = Number(/\.wt-overlay \{[^}]*z-index: (\d+)/.exec(overlay)?.[1]);
+    expect(z).toBeLessThan(modalZ);
     expect(picker).not.toMatch(/opacity\s*:/);
     expect(picker).not.toMatch(/color-mix\(/);
     // Every colour is a token: no ground or text invented here.

@@ -108,7 +108,7 @@ describe('taskMenuItems', () => {
     expect(ids(taskMenuItems(review, facts({ prUnreviewed: true }), all))).not.toContain('create-pr-unreviewed');
   });
 
-  it('offers Change Base… before Move, never on a chat, a review task or no branch (#487)', () => {
+  it('offers Change Base… before Move, never on a chat, a review task, an archived task, no branch or the base itself (#487)', () => {
     const changeBase = vi.fn();
     const all = { ...allActions(), changeBase };
     const items = taskMenuItems(task(), facts(), all, () => {});
@@ -125,6 +125,8 @@ describe('taskMenuItems', () => {
     expect(ids(taskMenuItems(task({ reviewUrl: 'https://github.com/acme/relay/pull/9' }), facts(), all))).not.toContain('change-base');
     expect(ids(taskMenuItems(task({ branch: '' }), facts(), all))).not.toContain('change-base');
     expect(ids(taskMenuItems(task({ status: 'archived' }), facts(), all))).not.toContain('change-base');
+    // A session on its base itself, such as one on main.
+    expect(ids(taskMenuItems(task({ branch: 'main' }), facts(), all))).not.toContain('change-base');
     expect(ids(taskMenuItems(task(), facts(), allActions()))).not.toContain('change-base');
   });
 

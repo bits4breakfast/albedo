@@ -1,8 +1,8 @@
 /* The branch chip as a button, and the base popover it opens (#487).
 
    No new token and no new ground. The chip keeps its --muted text; hovered or
-   open it sits on --panel-hover with --text (14.44 / 13.07), as the "from"
-   pill beside it does. The popover is the New Task branch picker's surface
+   open it sits on --panel-hover with --text (14.44 / 13.07) and its --faint
+   arrow (5.17 / 5.38), as the "from" pill beside it does. The popover is the New Task branch picker's surface
    (worktree.css): --panel, the load-bearing --border-strong edge,
    --shadow-menu. The highlighted row is --panel-raised with an --accent edge;
    the pointer moves the highlight, so there is no separate hover ground.
@@ -24,9 +24,11 @@ button.main-ident-chip {
 button.main-ident-chip:hover,
 button.main-ident-chip[aria-expanded='true'] { background: var(--panel-hover); color: var(--text); }
 
+/* Below every modal (.wt-overlay and the menus are 40, Quick Open 60): a
+   light popover never paints over a dialog. Above the panes' own floats. */
 .bp-pop {
   position: fixed;
-  z-index: 40;
+  z-index: 35;
   display: flex;
   flex-direction: column;
   background: var(--panel);

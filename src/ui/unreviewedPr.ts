@@ -23,7 +23,7 @@ export function useUnreviewedPrOffered(task: Task | null): boolean {
     getPrStatus(task.id) === null &&
     // gh failing is not "no PR" (#464 review): the PR may well exist.
     !prUnknown(task.id) &&
-    !gatePasses(gateOf(task.id));
+    !gatePasses(gateOf(task));
   return useBranchWork(held ? task : null) === true;
 }
 

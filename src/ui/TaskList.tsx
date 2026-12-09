@@ -372,7 +372,7 @@ export default function TaskList({
         finishedAt,
         // A gh failure with no answer before it is not "no PR" (#464 review).
         pr: task.kind === 'chat' ? null : prUnknown(task.id) ? undefined : getPrStatus(task.id),
-        work: getReviewWork(task.id, finishedAt),
+        work: getReviewWork(task, finishedAt),
         reviewing: reviewing.has(task.id),
         trigger: triggerCardsOf(task.id).length > 0,
       });
@@ -426,7 +426,7 @@ export default function TaskList({
   useGateReads(mineTasks);
   // Read through the gate's cache; `gateVersion` and `guideVersion` redraw.
   void gateVersion;
-  const mineGate = (task: Task): string => gateRowText(gateOf(task.id), getPrStatus(task.id)?.state);
+  const mineGate = (task: Task): string => gateRowText(gateOf(task), getPrStatus(task.id)?.state);
   /** The group a row's marks are drawn for: its state's, in Pinned (#469). */
   const metaGroupOf = (task: Task, group: GroupKey): GroupKey =>
     group === 'pinned' ? (stateOf.get(task.id) ?? 'quiet') : group;

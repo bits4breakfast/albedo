@@ -1203,6 +1203,24 @@ export interface UnmergedCommits {
  * cleanup tool that reports "0 commits will be lost" because git errored is
  * worse than one that admits it does not know.
  */
+/**
+ * `baseBranch` as given while a local branch of that name exists, else
+ * `origin/<baseBranch>` when only that does (#487: a base picked from the
+ * remote-only branches is stored by its bare name). Otherwise as given, for
+ * git to refuse as before. Only the case that used to fail changes: a local
+ * base is never swapped for its upstream here, unlike {@link baseOrUpstream}.
+ */
+export async function localOrOriginBase(cwd: string, baseBranch: string): Promise<string> {
+  if (baseBranch === '' || baseBranch.startsWith('-')) return baseBranch;
+  try {
+    if (await refExists(cwd, `refs/heads/${baseBranch}`)) return baseBranch;
+    if (await refExists(cwd, `refs/remotes/origin/${baseBranch}`)) return `origin/${baseBranch}`;
+  } catch {
+    /* git could not say: the name as given */
+  }
+  return baseBranch;
+}
+
 export async function unmergedCommits(
   worktreePath: string,
   baseBranch: string,
@@ -1216,7 +1234,7 @@ export async function unmergedCommits(
   // a detached HEAD, it says so instead of "no upstream configured".
   const detached = up.code !== 0 && /does not point to a branch/i.test(up.stderr);
 
-  const base = upstream ?? baseBranch;
+  const base = upstream ?? (await localOrOriginBase(worktreePath, baseBranch));
   const args = ['rev-list', '--count', revRange(base), '--'];
   const r = await git(args, worktreePath);
   if (r.code !== 0) {
@@ -1339,13 +1357,14 @@ export async function probeBranchAtRisk(
     try {
       const up = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', `${branch}@{u}`], repoPath);
       const upstream = up.code === 0 ? parseUpstream(up.stdout) : null;
-      const args = ['rev-list', '--count', revRange(upstream ?? baseBranch, `refs/heads/${branch}`), '--'];
+      const against = upstream ?? (await localOrOriginBase(repoPath, baseBranch));
+      const args = ['rev-list', '--count', revRange(against, `refs/heads/${branch}`), '--'];
       const r = await git(args, repoPath);
       if (r.code !== 0) {
         throw new GitError({ args, cwd: repoPath, code: r.code, stderr: r.stderr, stdout: r.stdout });
       }
       risk.ahead = parseCommitCount(r.stdout);
-      risk.aheadBase = upstream ?? baseBranch;
+      risk.aheadBase = against;
     } catch (e) {
       aheadError = e instanceof Error ? e.message : String(e);
     }

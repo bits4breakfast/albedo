@@ -12,6 +12,8 @@ import {
   guideProgress,
   guidesCodec,
   keepLastRead,
+  lastHashOf,
+  lastReadBaseOf,
   lastReadOf,
   loadGuide,
   MAX_LAST_READS,
@@ -142,6 +144,19 @@ describe('the last read of the branch (#199)', () => {
     expect(lastReadOf(2)).toBeNull();
     expect(lastReadOf(1)?.base).toBe('b1');
     expect(lastReadOf(99)?.base).toBe('b99');
+  });
+
+  it('hands out no read or hash made against another base than the one asked for (#487)', () => {
+    const read = { diff: buildBranchDiff([], statReason), base: 'main', fromMergeBase: true, uncommitted: new Set<string>() };
+    keepLastRead(5, read, 'main');
+    expect(lastReadOf(5, 'main')).toBe(read);
+    expect(lastHashOf(5, 'main')).toBe(read.diff.hash);
+    expect(lastReadBaseOf(5)).toBe('main');
+    // The base was changed to a sibling's branch: the read is of other changes.
+    expect(lastReadOf(5, 'add-export')).toBeNull();
+    expect(lastHashOf(5, 'add-export')).toBeNull();
+    // Without a base, any read, as before.
+    expect(lastReadOf(5)).toBe(read);
   });
 });
 

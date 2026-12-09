@@ -21,7 +21,7 @@ import { listBranches, type BranchList } from '../git/worktree';
 import { measureWork, tipInHistory, type WorkMeasure } from '../git/basePreview';
 import { assertValidRefName } from '../git/slug';
 import { Highlighted } from './Highlighted';
-import { baseRows, branchChoices, previewText, siblingBranches, type BaseRow, type SiblingBranch } from './basePickerModel';
+import { baseRows, branchChoices, branchNamesOf, previewText, siblingBranches, type BaseRow, type SiblingBranch } from './basePickerModel';
 
 /** Only the first few other tasks' branches are asked about "contains its tip". */
 const TIP_LIMIT = 20;
@@ -36,6 +36,8 @@ export interface BasePickerProps {
   task: PickerTask;
   /** The base now: the task's own (there is no PR). */
   current: string;
+  /** gh could not say whether there is a PR: said, since one would decide instead. */
+  unknownPr?: boolean;
   /** Close the popover; `saved` after a base was set. */
   onClose: (saved: boolean) => void;
 }
@@ -44,7 +46,7 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-export default function BasePicker({ task, current, onClose }: BasePickerProps): ReactNode {
+export default function BasePicker({ task, current, unknownPr = false, onClose }: BasePickerProps): ReactNode {
   const [lists, setLists] = useState<Lists>({ kind: 'loading' });
   const [tips, setTips] = useState<ReadonlySet<string>>(() => new Set());
   const [query, setQuery] = useState('');
@@ -58,6 +60,14 @@ export default function BasePicker({ task, current, onClose }: BasePickerProps):
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const asked = useRef(new Set<string>());
+  /** Gone (closed, another task selected) by the time a save lands: it closes nothing then. */
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
 
   // The branches and the other tasks, once per opening.
   useEffect(() => {
@@ -65,7 +75,7 @@ export default function BasePicker({ task, current, onClose }: BasePickerProps):
     void Promise.all([listBranches(task.repoPath), listTasks()])
       .then(([list, tasks]) => {
         if (!live) return;
-        const siblings = siblingBranches(task, tasks);
+        const siblings = siblingBranches(task, tasks, branchNamesOf(list));
         setLists({ kind: 'ready', list, siblings });
         // The hint, for the first group only; each answer lands on its own.
         for (const s of siblings.slice(0, TIP_LIMIT)) {
@@ -142,9 +152,10 @@ export default function BasePicker({ task, current, onClose }: BasePickerProps):
     setSaveError(null);
     try {
       await setTaskBase(task.id, candidate);
-      onClose(true);
+      if (mounted.current) onClose(true);
     } catch (e) {
       console.error('[base] could not set the base of task', task.id, e);
+      if (!mounted.current) return;
       setSaveError(`Couldn’t set the base: ${messageOf(e)}`);
       setSaving(false);
     }
@@ -197,7 +208,10 @@ export default function BasePicker({ task, current, onClose }: BasePickerProps):
   return (
     <>
       <div className="bp-now">
-        Merges into <span className="bp-mono">{current || '(none)'}</span>. This task has no PR, so you choose.
+        Merges into <span className="bp-mono">{current || '(none)'}</span>.{' '}
+        {unknownPr
+          ? 'GitHub couldn’t be asked about a pull request; if there is one, its base decides.'
+          : 'This task has no PR, so you choose.'}
       </div>
       <input
         ref={inputRef}

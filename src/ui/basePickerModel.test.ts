@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BranchList } from '../git/worktree';
 import type { Task } from '../types';
-import { baseRows, baseValueOf, branchChoices, previewText, siblingBranches } from './basePickerModel';
+import { baseRows, baseValueOf, branchChoices, branchNamesOf, previewText, siblingBranches } from './basePickerModel';
 
 const own = { id: 1, repoPath: '/r', branch: 'fix-login' };
 const other = (over: Partial<Task>) =>
@@ -32,6 +32,17 @@ describe('siblingBranches (#487)', () => {
       { branch: 'add-export', title: 'Add export' },
       { branch: 'docs', title: 'Docs' },
     ]);
+  });
+});
+
+describe('siblingBranches: only branches that exist', () => {
+  it('leaves out a task whose branch is neither local nor on a remote', () => {
+    const tasks = [
+      other({ id: 2, branch: 'add-export', title: 'Local' }),
+      other({ id: 3, branch: 'hotfix', title: 'Remote only' }),
+      other({ id: 4, branch: 'deleted-work', title: 'Gone' }),
+    ];
+    expect(siblingBranches(own, tasks, branchNamesOf(list)).map((s) => s.branch)).toEqual(['add-export', 'hotfix']);
   });
 });
 

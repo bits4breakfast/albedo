@@ -216,6 +216,16 @@ describe('the gate from the stores', () => {
     expect(lastReadOf(task.id)?.diff.hash).toBe(onParent.hash);
   });
 
+  it('does not pass on a read made against the base the task had before (#487)', () => {
+    const diff = diffOf();
+    saveGuide(task.id, guideFor(diff));
+    keepLastRead(task.id, loaded(diff), 'main');
+    tick(task.id, diff, diff.order);
+    expect(currentGate(task.id, 'main')).toEqual({ kind: 'ready', total: 2 });
+    // The base changed to a sibling's branch: until it is read against that, not known.
+    expect(currentGate(task.id, 'parent').kind).toBe('checking');
+  });
+
   it('a read that fails reads as not known, never as Create PR', async () => {
     const diff = diffOf();
     saveGuide(task.id, guideFor(diff));

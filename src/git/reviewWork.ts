@@ -26,6 +26,8 @@ type WorkTask = Pick<Task, 'id' | 'kind' | 'repoPath' | 'baseBranch' | 'branch' 
 interface Entry {
   /** The finish this answer is for; a later one makes it stale. */
   finishedAt: number;
+  /** The base it was measured against: a base changed since (#487) makes it stale too. */
+  base: string;
   /** Null when git could not say either way. */
   work: boolean | null;
 }
@@ -86,22 +88,31 @@ export function setWorkProbeForTests(next: (task: WorkTask) => Promise<boolean |
   chain = Promise.resolve();
 }
 
-/** The answer for this finish, or undefined while there is none. */
-export function getReviewWork(taskId: number, finishedAt: number | null): boolean | null | undefined {
-  const e = cache.get(taskId);
-  return e !== undefined && e.finishedAt === finishedAt ? e.work : undefined;
+/** What the probe measures the task against now: the PR's base, else the task's own (#487). */
+function baseOf(task: WorkTask): string {
+  return measuredBase(task, getPrStatus(task.id) ?? null);
 }
 
-/** Look once for this finish. Never rejects; a failure reads as "cannot say". */
+/**
+ * The answer for this finish and the task's base as it is now, or undefined
+ * while there is none: a base changed with the picker is asked again.
+ */
+export function getReviewWork(task: WorkTask, finishedAt: number | null): boolean | null | undefined {
+  const e = cache.get(task.id);
+  return e !== undefined && e.finishedAt === finishedAt && e.base === baseOf(task) ? e.work : undefined;
+}
+
+/** Look once for this finish and base. Never rejects; a failure reads as "cannot say". */
 export function probeReviewWork(task: WorkTask, finishedAt: number): Promise<void> {
-  const key = `${task.id}:${finishedAt}`;
-  if (inflight.has(key) || getReviewWork(task.id, finishedAt) !== undefined) return Promise.resolve();
+  const base = baseOf(task);
+  const key = `${task.id}:${finishedAt}:${base}`;
+  if (inflight.has(key) || getReviewWork(task, finishedAt) !== undefined) return Promise.resolve();
   inflight.add(key);
   const run = chain.then(() =>
     probe(task)
       .catch(() => null)
       .then((work) => {
-        cache.set(task.id, { finishedAt, work });
+        cache.set(task.id, { finishedAt, base, work });
         emit();
       })
       .finally(() => inflight.delete(key)),
@@ -127,7 +138,8 @@ export function useReviewWorkVersion(): number {
 export function useReviewWorkProbes(wanted: { task: WorkTask; finishedAt: number }[]): void {
   const ref = useRef(wanted);
   ref.current = wanted;
-  const key = wanted.map((w) => `${w.task.id}:${w.finishedAt}`).join(',');
+  // The base is in the key (#487): a task whose base changed is looked at again.
+  const key = wanted.map((w) => `${w.task.id}:${w.finishedAt}:${baseOf(w.task)}`).join(',');
   useEffect(() => {
     for (const w of ref.current) void probeReviewWork(w.task, w.finishedAt);
   }, [key]);

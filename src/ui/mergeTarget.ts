@@ -43,15 +43,40 @@ export function measuredBase(task: Pick<Task, 'kind' | 'branch' | 'baseBranch'>,
 }
 
 /**
- * The branch chip's tooltip: where the base comes from, and what a click does.
- * `review`: a review task (#287), whose base is the reviewed PR's, recorded
- * when the copy was made; it is not picked here.
+ * Whether the task's own base may be picked at all (#487), before asking
+ * about its PR: a work task on a branch other than its base, still live. A
+ * chat has no branch; a review task's base is the reviewed PR's; an archived
+ * task is no longer measured; a task on its base itself (a session on main)
+ * has nothing else to merge into. The ⋯ menu's "Change Base…" and the chip's
+ * popover both ask this.
  */
-export function branchTooltip(branch: string, target: MergeTarget | null, prNumber: number | null, review = false): string {
+export function baseIsPickable(task: Pick<Task, 'kind' | 'branch' | 'baseBranch' | 'status' | 'reviewUrl'>): boolean {
+  return (
+    task.kind !== 'chat' &&
+    !task.reviewUrl &&
+    task.branch !== '' &&
+    task.status !== 'archived' &&
+    task.branch !== task.baseBranch
+  );
+}
+
+/**
+ * The branch chip's tooltip: where the base comes from, and what a click does.
+ * `how`: `pick` when a click opens the picker; `review` for a review task
+ * (#287), whose base is the reviewed PR's; `fixed` when the base cannot be
+ * changed from here now (archived, on its base, the PR not known yet).
+ */
+export function branchTooltip(
+  branch: string,
+  target: MergeTarget | null,
+  prNumber: number | null,
+  how: 'pick' | 'review' | 'fixed' = 'pick',
+): string {
   if (target === null) return `Branch ${branch}`;
   if (target.from === 'pr') {
     return `Branch ${branch}, merging into ${target.base}, the base of PR #${prNumber ?? '?'}`;
   }
-  if (review) return `Branch ${branch}, measured against ${target.base}, the base of the pull request under review`;
+  if (how === 'review') return `Branch ${branch}, measured against ${target.base}, the base of the pull request under review`;
+  if (how === 'fixed') return `Branch ${branch}, merging into ${target.base}`;
   return `Branch ${branch}, merging into ${target.base}. Click to change the base`;
 }
