@@ -87,7 +87,9 @@ export interface SubagentsProps {
 /**
  * When everything this session left running in the background was last
  * ended (#490): its own terminal's newest restart, or this page's start --
- * no `claude` from before it is still running (lib/pageStart.ts).
+ * no `claude` from before it is still running (lib/pageStart.ts). Not true
+ * of a session continued in a terminal outside Albedo: its earlier waits
+ * read as ended there.
  */
 function restartedSince(sessionId: string): number {
   return Math.max(sessionRestartedAt(sessionId) ?? -Infinity, PAGE_STARTED_AT);

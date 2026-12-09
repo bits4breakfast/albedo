@@ -40,8 +40,9 @@ write to a new process: nothing is typed into a pty spawned with the hooks
 until that process's first `SessionStart` (`src/ui/transcript/startGate.ts`),
 since whatever the shell runs before `claude` would read it. By the owner's
 decision (2026-12-09, #490), a `startup`, `resume` or `clear` start in the
-terminal of the task holding that session also ends every subagent wait that
-began before it in that session: background work does not outlive its
+terminal of the task holding that session (or of the task about to follow it,
+when no task holds it yet) also ends every subagent wait that began before it
+in that session: background work does not outlive its
 process. `compact` does not count (measured: a background shell outlived
 one). No other field is read.
 
