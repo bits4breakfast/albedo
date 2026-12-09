@@ -63,12 +63,19 @@ export const GESTURE_TAIL_MS = 500;
 
 const TAIL_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'] as const;
 
-/**
- * Swallow, in the capture phase, the pointer events of the gesture whose
- * first click was at `clickedAt` (a `performance.now()` time), until its
- * dblclick or {@link GESTURE_TAIL_MS} after that click, whichever is first.
- * Only that one gesture: the listeners go when it ends.
- */
+/** How far, in px, a click may be from the first and still be its second half. */
+const SAME_SPOT_PX = 4;
+
+/** The click that set the base: where, when, and whether its double click is already over. */
+export interface ClickGesture {
+  x: number;
+  y: number;
+  /** `performance.now()` at the click. */
+  at: number;
+  /** Its dblclick has been seen (it landed on the popover): nothing left to swallow. */
+  ended: boolean;
+}
+
 let endTail: (() => void) | null = null;
 
 /** End a gesture tail still being swallowed (tests: one test's tail is not the next's). */
@@ -76,11 +83,27 @@ export function endGestureTail(): void {
   endTail?.();
 }
 
-function swallowGestureTail(clickedAt: number): void {
+/**
+ * Swallow, in the capture phase, the second half of a double click whose
+ * first click set the base and closed the popover -- and nothing else. The
+ * first event that is not that second half ends it and goes through
+ * untouched: one more than {@link SAME_SPOT_PX} from the first click, or a
+ * mousedown, mouseup or click with `detail` under 2 (a fresh single click).
+ * It ends on the dblclick, or {@link GESTURE_TAIL_MS} after the first click.
+ * Not installed when the double click already ended on the popover.
+ */
+function swallowGestureTail(g: ClickGesture): void {
   endGestureTail();
-  const left = GESTURE_TAIL_MS - (performance.now() - clickedAt);
-  if (left <= 0) return;
+  const left = GESTURE_TAIL_MS - (performance.now() - g.at);
+  if (g.ended || left <= 0) return;
   const stop = (e: Event) => {
+    const m = e as MouseEvent;
+    const far = Math.hypot((m.clientX ?? 0) - g.x, (m.clientY ?? 0) - g.y) > SAME_SPOT_PX;
+    const single = (e.type === 'mousedown' || e.type === 'mouseup' || e.type === 'click') && m.detail < 2;
+    if (far || single) {
+      done();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     if (e.type === 'dblclick') done();
@@ -225,12 +248,21 @@ export default function BasePicker({ task, current, unknownPr = false, onClose }
 
   /** A save is on its way: read before `saving` has re-rendered (a double click). */
   const inFlight = useRef(false);
+  /** The click that started the save, if one did; its dblclick marks it ended. */
+  const gesture = useRef<ClickGesture | null>(null);
+  useEffect(() => {
+    const onDouble = () => {
+      if (gesture.current) gesture.current.ended = true;
+    };
+    window.addEventListener('dblclick', onDouble, true);
+    return () => window.removeEventListener('dblclick', onDouble, true);
+  }, []);
   /**
-   * Set `base`: the highlighted row's, or the row clicked. `clickedAt`: a
-   * click started it, and the rest of that click's gesture is swallowed once
-   * the popover closes.
+   * Set `base`: the highlighted row's, or the row clicked. `click`: a click
+   * started it, and the second half of its double click, if it comes after
+   * the popover has closed, is swallowed.
    */
-  const save = async (base: string | null = candidate, clickedAt?: number) => {
+  const save = async (base: string | null = candidate, click?: ClickGesture) => {
     if (base === null || base === current || inFlight.current) return;
     try {
       assertValidRefName(base, 'base branch');
@@ -239,6 +271,7 @@ export default function BasePicker({ task, current, unknownPr = false, onClose }
       return;
     }
     inFlight.current = true;
+    gesture.current = click ?? null;
     setSaving(base);
     setSlow(false);
     setSaveError(null);
@@ -251,7 +284,7 @@ export default function BasePicker({ task, current, unknownPr = false, onClose }
       await setTaskBase(task.id, base);
       console.info('[base] set the base of task', task.id, 'in', Math.round(performance.now() - started), 'ms');
       if (mounted.current) {
-        if (clickedAt !== undefined) swallowGestureTail(clickedAt);
+        if (click) swallowGestureTail(click);
         onClose(true);
       }
     } catch (e) {
@@ -312,10 +345,10 @@ export default function BasePicker({ task, current, unknownPr = false, onClose }
         if (was === null || (was.x === e.clientX && was.y === e.clientY)) return;
         if (i !== active) setActive(i);
       }}
-      onSet={() => {
+      onSet={(e) => {
         setActive(i);
         inputRef.current?.focus();
-        void save(r.value, performance.now());
+        void save(r.value, { x: e.clientX, y: e.clientY, at: performance.now(), ended: false });
       }}
     />
   );
@@ -407,7 +440,7 @@ function BaseOption({
   saving: boolean | null;
   onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => void;
   /** A click on the row or its button: set this row. */
-  onSet: () => void;
+  onSet: (e: React.MouseEvent) => void;
 }): ReactNode {
   const notes = [row.title, current ? 'current' : null, tip ? 'contains its tip' : null].filter(Boolean).join(' · ');
   // On the highlighted row, and on the row being saved wherever the highlight
@@ -448,7 +481,7 @@ function BaseOption({
           onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => {
             e.stopPropagation();
-            onSet();
+            onSet(e);
           }}
         >
           {saving === true ? 'Setting…' : 'Set Base'}

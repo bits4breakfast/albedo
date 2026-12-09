@@ -135,9 +135,10 @@ function movePointerTo(el: Element, x: number, y: number) {
  * focusable ancestor (the popover, `tabIndex={-1}`), else nowhere -- then
  * pointerup, mouseup, click.
  */
-function webkitClick(el: Element, detail = 1) {
-  fireEvent.pointerDown(el, { detail });
-  if (fireEvent.mouseDown(el, { detail })) {
+function webkitClick(el: Element, detail = 1, at = { x: 0, y: 0 }) {
+  const init = { detail, clientX: at.x, clientY: at.y };
+  fireEvent.pointerDown(el, init);
+  if (fireEvent.mouseDown(el, init)) {
     let at: Element | null = el;
     while (at && !(at.matches('input, textarea, select, a[href], [tabindex]') && !at.matches('button'))) at = at.parentElement;
     act(() => {
@@ -145,10 +146,12 @@ function webkitClick(el: Element, detail = 1) {
       else (document.activeElement as HTMLElement | null)?.blur();
     });
   }
-  fireEvent.pointerUp(el, { detail });
-  fireEvent.mouseUp(el, { detail });
-  fireEvent.click(el, { detail });
+  fireEvent.pointerUp(el, init);
+  fireEvent.mouseUp(el, init);
+  fireEvent.click(el, init);
 }
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const option = (name: RegExp) => screen.getByRole('option', { name });
 const selected = () => screen.getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')?.textContent;
@@ -665,6 +668,65 @@ describe('BranchChip', () => {
       expect(db.setTaskBase).toHaveBeenCalledWith(1, 'release');
       // That gesture over, a click is a click again.
       webkitClick(below, 1);
+      expect(under).toHaveBeenCalledTimes(1);
+    });
+
+    it('lets a single click elsewhere through right after a click set the base', async () => {
+      const other = vi.fn();
+      render(
+        <>
+          <BranchChip task={task} />
+          <button type="button" onClick={other}>
+            elsewhere
+          </button>
+        </>,
+      );
+      await openPicker();
+      const row = option(/^release/);
+      movePointerTo(row, 10, 60);
+      webkitClick(row, 1, { x: 10, y: 60 });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await pause(200);
+      webkitClick(screen.getByRole('button', { name: 'elsewhere' }), 1, { x: 300, y: 400 });
+      expect(other).toHaveBeenCalledTimes(1);
+    });
+
+    it('reopens from the chip clicked right after a click set the base', async () => {
+      render(<BranchChip task={task} />);
+      await openPicker();
+      const row = option(/^release/);
+      movePointerTo(row, 10, 60);
+      webkitClick(row, 1, { x: 10, y: 60 });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await pause(200);
+      // On the same spot, even: a fresh click (detail 1) is not a second half.
+      webkitClick(chip(), 1, { x: 10, y: 60 });
+      expect(screen.getByRole('dialog', { name: 'Change Base' })).toBeTruthy();
+    });
+
+    it('swallows nothing when the double click ended on the popover before the save answered', async () => {
+      let finish: () => void = () => {};
+      db.setTaskBase.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)));
+      const under = vi.fn();
+      render(
+        <>
+          <BranchChip task={task} />
+          <button type="button" onClick={under}>
+            underneath
+          </button>
+        </>,
+      );
+      await openPicker();
+      const row = option(/^release/);
+      movePointerTo(row, 10, 60);
+      webkitClick(row, 1, { x: 10, y: 60 });
+      webkitClick(row, 2, { x: 10, y: 60 });
+      fireEvent.doubleClick(row, { detail: 2, clientX: 10, clientY: 60 });
+      await act(async () => finish());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(db.setTaskBase).toHaveBeenCalledTimes(1);
+      // Even a click that looks like a second half at the same spot is not one now.
+      webkitClick(screen.getByRole('button', { name: 'underneath' }), 2, { x: 10, y: 60 });
       expect(under).toHaveBeenCalledTimes(1);
     });
   });
