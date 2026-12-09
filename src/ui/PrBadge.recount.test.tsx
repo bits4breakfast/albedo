@@ -20,7 +20,6 @@ vi.mock('../gh/prStore', () => ({
 }));
 const counts = vi.hoisted(() => ({ n: 0 }));
 vi.mock('../git/worktree', () => ({ commitsOnBranch: vi.fn(async () => counts.n) }));
-vi.mock('../git/stackBase', () => ({ detectStackBase: async () => null }));
 
 const wt = await import('../git/worktree');
 const { PrBadge, RECOUNT_MIN_MS } = await import('./PrBadge');

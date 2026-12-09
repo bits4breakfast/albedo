@@ -73,7 +73,6 @@ vi.mock('../git/fileDiff', () => ({
   ),
 }));
 vi.mock('../gh/prStore', () => ({ getPrStatus: () => null }));
-vi.mock('../git/stackBase', () => ({ detectStackBase: vi.fn(async () => null) }));
 
 const { prepareSubmit } = await import('./reviewDrafts');
 const { planReview } = await import('../gh/reviewSubmit');

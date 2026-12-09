@@ -93,7 +93,7 @@ export default function TouchedFiles({
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const [loaded, setLoaded] = useState(false);
   // What the change set is measured against: the branch the header shows it
-  // merging into (#237), not only the one it was cut from.
+  // merging into (#237): the PR's base, else the task's own (#487).
   const measured = useMeasuredBase(task);
   const base = measured.base;
   // The git actions (Squash & Rebase, Create PR, their hints) act on the same
@@ -784,15 +784,15 @@ function samePath(a: string, b: string): boolean {
  */
 /**
  * Which branch was looked for, and why that one (#237): the PR's base when
- * there is a PR, else the branch the task was cut from. Exported for tests.
+ * there is a PR, else the task's own base (#487). Exported for tests.
  */
 export function baseNote(stored: string, prBase: string | null, missing: string): string {
   if (prBase !== null && prBase === missing) {
     return stored !== '' && stored !== missing
-      ? `The pull request merges into it; the task was cut from ${stored}.`
+      ? `The pull request merges into it; the task’s own base is ${stored}.`
       : 'The pull request merges into it.';
   }
-  return 'The task was cut from it, and git has no local or origin copy of it.';
+  return 'It is the task’s base, and git has no local or origin copy of it.';
 }
 
 function useSafeOpenFile(): OpenFile {

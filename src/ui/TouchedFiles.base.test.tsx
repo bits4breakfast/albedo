@@ -20,7 +20,6 @@ vi.mock('../gh/prStore', () => ({
   getPrStatus: () => prs.answer,
   usePrStatus: () => prs.answer ?? null,
 }));
-vi.mock('../git/stackBase', () => ({ detectStackBase: async () => null }));
 vi.mock('../db/touched', async (importActual) => ({
   ...(await importActual<typeof import('../db/touched')>()),
   touchedFilesDetailed: async () => ({ files: [], gitError: null }),
@@ -90,7 +89,7 @@ describe('the Files pane’s base (#237)', () => {
     render(<TouchedFiles task={task} />);
     expect(await screen.findByText(/Can’t find the base branch/)).toBeTruthy();
     expect(screen.getByRole('status').textContent).toContain('main');
-    expect(screen.getByRole('status').textContent).toContain('the task was cut from feature-a');
+    expect(screen.getByRole('status').textContent).toContain('the task’s own base is feature-a');
     expect(screen.queryByText('No changes yet.')).toBeNull();
   });
 
@@ -115,8 +114,8 @@ describe('the Files pane’s base (#237)', () => {
 
 describe('baseNote', () => {
   it('names why that branch was looked for', () => {
-    expect(baseNote('feature-a', 'main', 'main')).toBe('The pull request merges into it; the task was cut from feature-a.');
+    expect(baseNote('feature-a', 'main', 'main')).toBe('The pull request merges into it; the task’s own base is feature-a.');
     expect(baseNote('main', 'main', 'main')).toBe('The pull request merges into it.');
-    expect(baseNote('feature-a', null, 'feature-a')).toBe('The task was cut from it, and git has no local or origin copy of it.');
+    expect(baseNote('feature-a', null, 'feature-a')).toBe('It is the task’s base, and git has no local or origin copy of it.');
   });
 });

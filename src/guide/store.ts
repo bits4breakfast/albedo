@@ -664,16 +664,31 @@ export function keepPlace(taskId: number, place: GuidePlace): void {
  * forth between a couple of tasks is what this is for.
  */
 export const MAX_LAST_READS = 3;
-const lastReads = new Map<number, LoadedBranchDiff>();
+const lastReads = new Map<number, { data: LoadedBranchDiff; against: string | undefined }>();
 
-export function lastReadOf(taskId: number): LoadedBranchDiff | null {
-  return lastReads.get(taskId) ?? null;
+/**
+ * `against` (#487): the base the reader measures against now. A read made
+ * against another base -- the task's base was changed since -- is not
+ * handed out: it is of other changes. Without it, any read.
+ */
+function sameBase(kept: string | undefined, against: string | undefined): boolean {
+  return against === undefined || kept === undefined || kept === against;
 }
 
-export function keepLastRead(taskId: number, data: LoadedBranchDiff): void {
+export function lastReadOf(taskId: number, against?: string): LoadedBranchDiff | null {
+  const kept = lastReads.get(taskId);
+  return kept && sameBase(kept.against, against) ? kept.data : null;
+}
+
+/** The base the task's last read was made against, when it was said. */
+export function lastReadBaseOf(taskId: number): string | undefined {
+  return lastReads.get(taskId)?.against ?? lastHashes.get(taskId)?.against;
+}
+
+export function keepLastRead(taskId: number, data: LoadedBranchDiff, against?: string): void {
   // Re-inserted, so the Map's order is least recently read first.
   lastReads.delete(taskId);
-  lastReads.set(taskId, data);
+  lastReads.set(taskId, { data, against });
   while (lastReads.size > MAX_LAST_READS) {
     const oldest = lastReads.keys().next().value as number;
     lastReads.delete(oldest);
@@ -681,8 +696,8 @@ export function keepLastRead(taskId: number, data: LoadedBranchDiff): void {
   // The read's hash outlives the read (#464): whether a guide is still for
   // the branch as it is, for every task read this run, at a string each.
   const was = lastHashes.get(taskId);
-  lastHashes.set(taskId, data.diff.hash);
-  if (was !== data.diff.hash) changed();
+  lastHashes.set(taskId, { hash: data.diff.hash, against });
+  if (was?.hash !== data.diff.hash || was.against !== against) changed();
 }
 
 /**
@@ -690,10 +705,12 @@ export function keepLastRead(taskId: number, data: LoadedBranchDiff): void {
  * the review gate (gate.ts), or null when it has not been read (#464). Kept
  * after the read itself is let go: it is what says a guide is out of date.
  */
-const lastHashes = new Map<number, string>();
+const lastHashes = new Map<number, { hash: string; against: string | undefined }>();
 
-export function lastHashOf(taskId: number): string | null {
-  return lastHashes.get(taskId) ?? null;
+/** `against`: as {@link lastReadOf}, a hash read against another base is not handed out. */
+export function lastHashOf(taskId: number, against?: string): string | null {
+  const kept = lastHashes.get(taskId);
+  return kept && sameBase(kept.against, against) ? kept.hash : null;
 }
 
 /** Changes on any write to guides, marks, writes or reads (#464: the gate caches on it). */

@@ -358,6 +358,20 @@ export async function renameTask(id: number, title: string): Promise<void> {
 }
 
 /**
+ * A task's base (#487): `tasks.base_branch`, and nothing else. It starts as
+ * the branch the worktree was cut from; the base picker (BranchChip) changes
+ * it while the task has no PR -- once it has one, the PR's base decides
+ * (`mergeTarget`). Every count, diff and guide reads it through
+ * `useMeasuredBase`, so tasksChanged is what makes them measure again. The
+ * caller checks the name; this only writes it.
+ */
+export async function setTaskBase(id: number, base: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(`UPDATE tasks SET base_branch = $1 WHERE id = $2`, [base, id]);
+  emitTasksChanged();
+}
+
+/**
  * A task's one-line summary (#262), or null to clear it: `tasks.summary` and
  * nothing else. Written by the session (src/ui/requestQueue.ts, from the MCP
  * inbox) and by the user (the rename field); the last write wins. The caller

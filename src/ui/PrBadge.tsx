@@ -132,8 +132,8 @@ export function PrBadge({ task, onEnd, onFollowUp, onCreatePr, onOpenFile, onRes
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [task?.id, task?.status]);
 
-  // No PR yet: counted against what the branch is stacked on, else the
-  // stored base -- the base the Files pane measures too (#237).
+  // No PR yet: counted against the task's own base, the one the base picker
+  // sets -- the base the Files pane measures too (#237, #487).
   const countBase = useMeasuredBase(task).base;
   const answered = task ? getPrStatus(task.id) !== undefined : false;
   const askable = !!task && !!onCreatePr && answered && pr === null && prLookupBranch(task) !== null;

@@ -330,7 +330,8 @@ describe('unmergedCommits', () => {
       return undefined;
     });
     expect(await unmergedCommits('/wt', 'main')).toEqual({ ahead: 3, upstream: null, detached: false });
-    expect(calls[1]?.args).toEqual(['rev-list', '--count', 'main..HEAD', '--']);
+    // A ref check may come first (#487: a base with no local branch is origin's).
+    expect(calls.find((c) => c.args[0] === 'rev-list')?.args).toEqual(['rev-list', '--count', 'main..HEAD', '--']);
   });
 
   it('says when HEAD is on no branch, so nothing reads as unpushed', async () => {

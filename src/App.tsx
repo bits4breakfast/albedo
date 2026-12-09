@@ -45,6 +45,7 @@ import TerminalStack from './ui/TerminalStack';
 import { modalOpen } from './ui/focusAreas';
 import { remoteControlItem, useRemotePending } from './ui/RemoteMark';
 import type { TaskActions } from './ui/taskMenuItems';
+import { requestBasePicker } from './ui/basePickerRequests';
 import { useTaskMenuFacts } from './ui/useTaskMenuFacts';
 import { isPinned } from './ui/pinned';
 import ModelPicker from './ui/ModelPicker';
@@ -916,6 +917,12 @@ export default function App() {
       updateReview: (task) => void runReviewUpdate(task),
       fork: openFork,
       move: (task) => setMoveTarget(task),
+      // Selected first, like Review Guide: the popover hangs from the task
+      // bar's branch chip, which shows the selected task (#487).
+      changeBase: (task) => {
+        select(task.id);
+        requestBasePicker(task.id);
+      },
       setDone: (task, done) => void setDone(task.id, done),
       followUp: (task) => void openFollowUp(task),
       archive: (task) => {

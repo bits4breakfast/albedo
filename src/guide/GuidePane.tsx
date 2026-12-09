@@ -47,6 +47,7 @@ import {
   focusNotes,
   keepLastRead,
   keepPlace,
+  lastReadBaseOf,
   lastReadOf,
   loadGuide,
   loadReviewed,
@@ -113,7 +114,9 @@ type Load =
   | { kind: 'error'; message: string; taskId: number }
   // `remembered`: the last visit's read, shown at once while the branch is
   // read again (#199). Not the file as it is now, so it resolves no comment.
-  | { kind: 'ready'; data: LoadedBranchDiff; taskId: number; remembered?: boolean };
+  // `against`: the base this pane read it against; a read for another base
+  // (one just changed, #487) is never shown while the new one loads.
+  | { kind: 'ready'; data: LoadedBranchDiff; taskId: number; remembered?: boolean; against?: string };
 
 export interface GuidePaneProps {
   task: Task;
@@ -137,8 +140,11 @@ export default function GuidePane({ task, active }: GuidePaneProps): ReactNode {
   // Coming back to a task (#199): its last read shows at once, and is read
   // again behind it, as on every return to the tab.
   const [read, setLoad] = useState<Load>(() => {
-    const last = lastReadOf(task.id);
-    return last ? { kind: 'ready', data: last, taskId: task.id, remembered: true } : { kind: 'loading' };
+    // Not a read against another base (#487): that is of other changes.
+    const last = lastReadOf(task.id, measuredBase);
+    return last
+      ? { kind: 'ready', data: last, taskId: task.id, remembered: true, against: lastReadBaseOf(task.id) }
+      : { kind: 'loading' };
   });
   const [again, setAgain] = useState(0);
   // The project's Guide defaults (#295), Albedo's without a project.
@@ -158,12 +164,17 @@ export default function GuidePane({ task, active }: GuidePaneProps): ReactNode {
     if (!active) return;
     let live = true;
     const id = task.id;
-    setLoad((prev) => (prev.kind === 'ready' && prev.taskId === id ? prev : { kind: 'loading' }));
+    const against = measuredBase;
+    setLoad((prev) =>
+      prev.kind === 'ready' && prev.taskId === id && (prev.against === undefined || prev.against === against)
+        ? prev
+        : { kind: 'loading' },
+    );
     loadBranchDiff(task.worktreePath, measuredBase, (rel) => readWorkingFile(task.worktreePath, rel))
       .then((data) => {
         if (!live) return;
-        keepLastRead(id, data);
-        setLoad({ kind: 'ready', data, taskId: id });
+        keepLastRead(id, data, against);
+        setLoad({ kind: 'ready', data, taskId: id, against });
       })
       .catch((err: unknown) => {
         if (live) setLoad({ kind: 'error', message: err instanceof Error ? err.message : String(err), taskId: id });
@@ -178,7 +189,12 @@ export default function GuidePane({ task, active }: GuidePaneProps): ReactNode {
   // Reading the branch before a write already counts as writing: one press.
   const write: WriteState | null = starting && stored?.kind !== 'writing' ? { kind: 'writing', progress: null } : stored;
   // Another task's read is never shown for this one.
-  const load: Load = read.kind !== 'loading' && read.taskId !== task.id ? { kind: 'loading' } : read;
+  // Nor a read against a base the task no longer has (#487).
+  const load: Load =
+    (read.kind !== 'loading' && read.taskId !== task.id) ||
+    (read.kind === 'ready' && read.against !== undefined && read.against !== measuredBase)
+      ? { kind: 'loading' }
+      : read;
 
   if (load.kind === 'loading') return <div className="gd-message">Reading the branch’s changes…</div>;
   if (load.kind === 'error') {
@@ -201,8 +217,8 @@ export default function GuidePane({ task, active }: GuidePaneProps): ReactNode {
         Can’t find the base branch <code>{measuredBase}</code>
         <div className="gd-message-sub">
           {measured.target?.from === 'pr'
-            ? `The pull request merges into it${task.baseBranch && task.baseBranch !== measuredBase ? `; the task was cut from ${task.baseBranch}` : ''}.`
-            : 'The task was cut from it.'}{' '}
+            ? `The pull request merges into it${task.baseBranch && task.baseBranch !== measuredBase ? `; the task’s own base is ${task.baseBranch}` : ''}.`
+            : 'It is the task’s base.'}{' '}
           Git has no local or origin copy of it, so there is nothing to measure the branch against. Fetch it, then try again.
         </div>
         <button type="button" className="gd-btn" onClick={() => setAgain((n) => n + 1)}>
@@ -225,8 +241,8 @@ export default function GuidePane({ task, active }: GuidePaneProps): ReactNode {
     const base = measuredBase;
     void loadBranchDiff(task.worktreePath, base, (rel) => readWorkingFile(task.worktreePath, rel))
       .then((fresh) => {
-        keepLastRead(id, fresh);
-        setLoad({ kind: 'ready', data: fresh, taskId: id });
+        keepLastRead(id, fresh, base);
+        setLoad({ kind: 'ready', data: fresh, taskId: id, against: base });
         return { d: fresh.diff, head: fresh.head ?? null };
       })
       // The branch cannot be read just now: write for what is on screen.
@@ -282,6 +298,7 @@ export default function GuidePane({ task, active }: GuidePaneProps): ReactNode {
         <GuideIntro
           since={since}
           task={task}
+          base={measuredBase}
           diff={diff}
           write={write}
           // The draft is kept until the write succeeds (store.startWrite), so
@@ -409,6 +426,7 @@ function modelLabel(id: ContextModel): string {
 function GuideIntro({
   since,
   task,
+  base,
   diff,
   write,
   onWrite,
@@ -420,6 +438,8 @@ function GuideIntro({
   /** "Since your review" (#352), above everything else. */
   since: ReactNode;
   task: Task;
+  /** What the branch was read against (#487): the PR's base, else the task's own. */
+  base: string;
   diff: BranchDiff;
   write: WriteState | null;
   onWrite: () => void;
@@ -456,10 +476,10 @@ function GuideIntro({
       </p>
       <p className="gd-intro-facts">
         {empty
-          ? `No changes against ${task.baseBranch} yet.`
+          ? `No changes against ${base} yet.`
           : `${diff.files.length} ${diff.files.length === 1 ? 'file' : 'files'} · ${diff.order.length} ${
               diff.order.length === 1 ? 'block' : 'blocks'
-            } · against ${task.baseBranch}, committed and uncommitted`}
+            } · against ${base}, committed and uncommitted`}
       </p>
       {empty ? null : options}
       {write === null ? (

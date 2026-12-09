@@ -168,7 +168,8 @@ const defaultCounter: Counter = async (worktreePath, from) => {
 };
 let counter: Counter = defaultCounter;
 
-const reading = new Map<number, Promise<LoadedBranchDiff | null>>();
+/** The read in flight per task, and the base it reads against. */
+const reading = new Map<number, { base: string; p: Promise<LoadedBranchDiff | null> }>();
 const readAt = new Map<number, number>();
 /** `${taskId}:${guide.head}:${hash}` -> commits since, null when git could not say. */
 const since = new Map<string, number | null>();
@@ -203,11 +204,14 @@ export function gatedTask(task: Pick<Task, 'kind' | 'reviewUrl' | 'branch' | 'ba
  */
 export function readBranchForGate(task: GateTask, base: string): Promise<LoadedBranchDiff | null> {
   const running = reading.get(task.id);
-  if (running) return running;
+  // Shared only by a reader asking about the same base: a base just changed
+  // (#487) is read again, and the read for the old one is not kept.
+  if (running && running.base === base) return running.p;
   readAt.set(task.id, Date.now());
-  const p = reader(task, base)
+  const p: Promise<LoadedBranchDiff | null> = reader(task, base)
     .then((data) => {
-      keepLastRead(task.id, data);
+      if (reading.get(task.id)?.p !== p) return null;
+      keepLastRead(task.id, data, base);
       return data;
     })
     .catch((err: unknown) => {
@@ -215,10 +219,10 @@ export function readBranchForGate(task: GateTask, base: string): Promise<LoadedB
       return null;
     })
     .finally(() => {
-      reading.delete(task.id);
+      if (reading.get(task.id)?.p === p) reading.delete(task.id);
       emit();
     });
-  reading.set(task.id, p);
+  reading.set(task.id, { base, p });
   return p;
 }
 
@@ -243,12 +247,16 @@ function countSince(task: GateTask, guide: Guide, hash: string): void {
   });
 }
 
-/** The gate for a task now, from the stores. Not for a chat or a review task. */
-export function currentGate(taskId: number): ReviewGate {
+/**
+ * The gate for a task now, from the stores. Not for a chat or a review task.
+ * `base`: what the task is measured against now (#487); a read made against
+ * another base is not this branch's state, so it is not used.
+ */
+export function currentGate(taskId: number, base?: string): ReviewGate {
   const guide = loadGuide(taskId);
   if (!guide) return { kind: 'no-guide' };
-  const read = lastReadOf(taskId);
-  const hash = read ? read.diff.hash : lastHashOf(taskId);
+  const read = lastReadOf(taskId, base);
+  const hash = read ? read.diff.hash : lastHashOf(taskId, base);
   const commits = hash !== null ? (since.get(sinceKey(taskId, guide, hash)) ?? null) : null;
   return gateFrom(
     guide,
@@ -268,14 +276,14 @@ export async function freshGate(task: GateTask): Promise<ReviewGate> {
   if (!loadGuide(task.id)) return { kind: 'no-guide' };
   const base = measuredBase(task, getPrStatus(task.id) ?? null);
   const data = await readBranchForGate(task, base);
-  if (!data) return currentGate(task.id);
+  if (!data) return currentGate(task.id, base);
   const guide = loadGuide(task.id);
   const head = guide ? headOf(guide) : null;
   if (guide && head !== null && data.diff.hash !== guide.diffHash) {
     const n = await counter(task.worktreePath, head);
     since.set(sinceKey(task.id, guide, data.diff.hash), n);
   }
-  return currentGate(task.id);
+  return currentGate(task.id, base);
 }
 
 // ---------------------------------------------------------------------------
@@ -302,13 +310,13 @@ export function setGateReaderForTests(next?: Reader, count?: Counter): void {
 
 const cache = new Map<number, { at: string; gate: ReviewGate }>();
 
-function gateNow(taskId: number): ReviewGate {
+function gateNow(taskId: number, base: string): ReviewGate {
   if (forTests) return forTests(taskId) ?? { kind: 'no-guide' };
-  // Recomputed only when a guide, a mark, a read or a count changed.
-  const at = `${guideStoreVersion()}:${version}`;
+  // Recomputed only when a guide, a mark, a read, a count or the base changed.
+  const at = `${guideStoreVersion()}:${version}:${base}`;
   const hit = cache.get(taskId);
   if (hit && hit.at === at) return hit.gate;
-  const gate = currentGate(taskId);
+  const gate = currentGate(taskId, base);
   cache.set(taskId, { at, gate });
   return gate;
 }
@@ -390,13 +398,13 @@ export function useReviewGate(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [core, refresh]);
 
-  const now = gated && task ? gateNow(task.id) : null;
+  const now = gated && task ? gateNow(task.id, base) : null;
   // While a turn runs the branch is not read, so the last read may be behind
   // it: never Create PR then (#464 review). It comes back when the turn ends.
   const gate: ReviewGate | null =
     now?.kind === 'ready' && running ? { kind: 'checking', reviewed: now.total, total: now.total } : now;
   // Out of date: how many commits since (the banner's and the button's words).
-  const hash = gated && task ? lastHashOf(task.id) : null;
+  const hash = gated && task ? lastHashOf(task.id, base) : null;
   useEffect(() => {
     const t = taskRef.current;
     if (!t || !guide || hash === null || hash === guide.diffHash || forTests) return;
@@ -405,9 +413,12 @@ export function useReviewGate(
   return gate;
 }
 
-/** The gate for any task, cached until a guide, a mark, a read or a count changes. */
-export function gateOf(taskId: number): ReviewGate {
-  return gateNow(taskId);
+/**
+ * The gate for any task, cached until a guide, a mark, a read, a count or its
+ * base changes: against the base it is measured against now (#487).
+ */
+export function gateOf(task: Pick<Task, 'id' | 'kind' | 'branch' | 'baseBranch'>): ReviewGate {
+  return gateNow(task.id, measuredBase(task, getPrStatus(task.id) ?? null));
 }
 
 /** Bumped when a read or a count lands, for a list that shows many tasks' gates. */
@@ -446,24 +457,26 @@ const listAsked = new Set<string>();
 export function useGateReads(tasks: GateTask[]): void {
   const ref = useRef(tasks);
   ref.current = tasks;
+  // The base is in the key (#487): a base changed while the task rests is read again.
   const wanted = tasks.flatMap((t) => {
     if (!gatedTask(t) || t.status !== 'idle' || forTests) return [];
     const guide = loadGuide(t.id);
-    return guide ? [`${t.id}:${t.lastActivityAt ?? ''}:${guide.writtenAt}`] : [];
+    return guide ? [`${t.id}:${t.lastActivityAt ?? ''}:${guide.writtenAt}:${t.baseBranch}`] : [];
   });
   const key = wanted.join(',');
   useEffect(() => {
     for (const t of ref.current) {
       const guide = gatedTask(t) && t.status === 'idle' ? loadGuide(t.id) : null;
       if (!guide) continue;
-      const k = `${t.id}:${t.lastActivityAt ?? ''}:${guide.writtenAt}`;
+      const k = `${t.id}:${t.lastActivityAt ?? ''}:${guide.writtenAt}:${t.baseBranch}`;
       if (listAsked.has(k)) continue;
       listAsked.add(k);
       const task = t;
       listChain = listChain.then(() => {
         // Already read for this state by a reader on screen: nothing to add.
-        if (lastHashOf(task.id) !== null && (readAt.get(task.id) ?? 0) >= (task.lastActivityAt ?? 0)) return;
-        return readBranchForGate(task, measuredBase(task, getPrStatus(task.id) ?? null));
+        const base = measuredBase(task, getPrStatus(task.id) ?? null);
+        if (lastHashOf(task.id, base) !== null && (readAt.get(task.id) ?? 0) >= (task.lastActivityAt ?? 0)) return;
+        return readBranchForGate(task, base);
       });
     }
   }, [key]);

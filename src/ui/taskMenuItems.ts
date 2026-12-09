@@ -24,6 +24,7 @@ import { canFollowUp } from './followUp';
 import { sendToSession } from './transcript/send';
 import { normalizePath } from '../git/reconcile';
 import { isUpdating } from '../guide/copyUpdate';
+import { baseIsPickable } from './mergeTarget';
 
 /**
  * What App does for an action that needs its state (a dialog, the
@@ -40,6 +41,8 @@ export interface TaskActions {
   fork?: (task: Task) => void;
   /** Opens the move dialog: to the main checkout, or to a worktree. */
   move?: (task: Task) => void;
+  /** Opens the branch chip's base popover (#487), selecting the task first. */
+  changeBase?: (task: Task) => void;
   /** Mark as Done, or with false, Mark as Not Done. */
   setDone?: (task: Task, done: boolean) => void;
   /** Opens the new-task dialog prefilled as a follow-up. */
@@ -116,8 +119,21 @@ export function taskMenuItems(
   rename?: () => void,
 ): OverflowItem[] {
   const chat = task.kind === 'chat';
-  const { remind, guide, updateReview, fork, move, setDone, followUp, archive, delete: del, createPrUnreviewed, pin, pinMove } =
-    actions;
+  const {
+    remind,
+    guide,
+    updateReview,
+    fork,
+    move,
+    changeBase,
+    setDone,
+    followUp,
+    archive,
+    delete: del,
+    createPrUnreviewed,
+    pin,
+    pinMove,
+  } = actions;
   const pinned = isPinned(task);
   const moveUp = pinned && pinMove ? pinMove(task, -1) : null;
   const moveDown = pinned && pinMove ? pinMove(task, 1) : null;
@@ -228,6 +244,19 @@ export function taskMenuItems(
         title: task.worktreePath,
         onSelect: () => void navigator.clipboard?.writeText(task.worktreePath).catch(() => {}),
       },
+      // What the branch merges into (#487): the chip's popover -- the picker,
+      // or, once there is a PR, where its base is changed. Offered where the
+      // chip offers it (`baseIsPickable`).
+      baseIsPickable(task) &&
+        changeBase && {
+          id: 'change-base',
+          label: 'Change Base…',
+          title:
+            facts.pr && facts.pr.baseRefName !== ''
+              ? `The pull request merges into ${facts.pr.baseRefName}; its base is changed on GitHub`
+              : 'The branch this task’s work is measured against and merges into',
+          onSelect: () => changeBase(task),
+        },
       // Moving a chat to a worktree would turn it into work on a branch: out
       // of scope (#49), so not offered.
       !chat &&

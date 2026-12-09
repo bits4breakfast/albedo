@@ -24,7 +24,6 @@ vi.mock('./repoFiles', () => ({ repoFiles: async () => new Set<string>() }));
 vi.mock('../ui/editor/diffComments', () => ({
   useDiffComments: () => ({ annotations: null, notice: null, clearNotice: () => {}, bar: null }),
 }));
-vi.mock('../git/stackBase', () => ({ detectStackBase: async () => null }));
 const asked = vi.hoisted(() => [] as Array<{ id: number; base: string; escape: boolean }>);
 vi.mock('../ui/createPr', () => ({
   askCreatePr: (t: { id: number }, base: string, o: { escape: boolean }) => void asked.push({ id: t.id, base, escape: o.escape }),

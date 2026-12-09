@@ -14,7 +14,7 @@ export default function UnreviewedPrConfirm({ task, onClose }: { task: Task; onC
   return (
     <UnreviewedPrDialog
       task={task}
-      gate={gateOf(task.id)}
+      gate={gateOf(task)}
       base={base}
       onConfirm={() => void askCreatePr(task, base, { escape: true })}
       onClose={onClose}
