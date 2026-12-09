@@ -38,16 +38,22 @@ const themes = {
 /** ground -> the text tokens drawn on it. */
 const TEXT: Record<string, string[]> = {
   '--panel': ['--text', '--text-strong', '--muted', '--faint', '--accent', '--danger'],
-  '--panel-raised': ['--text-strong', '--muted', '--accent'],
+  // --faint: the row's Set Base disabled while it saves (.btn[disabled]).
+  '--panel-raised': ['--text-strong', '--muted', '--accent', '--faint'],
   '--panel-inset': ['--text', '--faint'],
   // The chip hovered or open: its text, and the --faint arrow drawn on it.
   '--panel-hover': ['--muted', '--text', '--faint'],
+  // The highlighted row's Set Base (#489): its label on its own fill.
+  '--accent-btn': ['--on-accent'],
+  '--accent-btn-hover': ['--on-accent'],
 };
 
 describe('the base picker (#487)', () => {
   it('draws on the grounds measured here, with no opacity on text', () => {
     expect(picker).toMatch(/\.bp-pop \{[^}]*background: var\(--panel\)/);
     expect(picker).toMatch(/\.bp-row\[aria-selected='true'\] \{[^}]*background: var\(--panel-raised\)/);
+    // The row's Set Base is a .btn-primary and nothing restyles its colours.
+    expect(picker).not.toMatch(/\.bp-set[^{]*\{[^}]*(color|background|border-color)\s*:/);
     expect(picker).toMatch(/\.bp-search \{[^}]*background-color: var\(--panel-inset\)/);
     expect(picker).toMatch(/button\.main-ident-chip:hover,[^{]*\{ background: var\(--panel-hover\)/);
     // The arrow keeps --faint on the hovered chip, measured above.

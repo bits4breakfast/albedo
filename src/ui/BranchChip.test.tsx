@@ -51,6 +51,7 @@ vi.mock('../lib/openUrl', () => ({ openExternal: async (u: string) => void opene
 
 import { useState } from 'react';
 import BranchChip from './BranchChip';
+import { SAVE_SLOW_MS } from './BasePicker';
 import ShortcutsHelp from './ShortcutsHelp';
 import { useShortcuts } from './shortcuts';
 import { requestBasePicker, resetBasePickerRequestsForTests } from './basePickerRequests';
@@ -90,7 +91,55 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const chip = () => screen.getByRole('button', { name: /fix-login/ });
-const options = () => screen.getAllByRole('option').map((o) => o.textContent);
+/** Each row's text, without the highlighted row's own Set Base. */
+const options = () =>
+  screen.getAllByRole('option').map((o) =>
+    Array.from(o.childNodes)
+      .filter((n) => !(n instanceof HTMLButtonElement))
+      .map((n) => n.textContent)
+      .join(''),
+  );
+
+/**
+ * The pointer moving onto `el` at (x, y), as a real mouse reports it. Sent
+ * again at the same (x, y), it is what an engine sends when the content moves
+ * under a still pointer (a scroll, a re-render): not a move by the user.
+ */
+function pointerOver(el: Element, x: number, y: number) {
+  const at = { clientX: x, clientY: y };
+  fireEvent.pointerOver(el, at);
+  fireEvent.pointerEnter(el, at);
+  fireEvent.mouseOver(el, at);
+  fireEvent.mouseEnter(el, at);
+  fireEvent.pointerMove(el, at);
+  fireEvent.mouseMove(el, at);
+}
+
+/**
+ * A mouse click as WebKit on macOS delivers it (#489), not a bare `click`:
+ * pointerdown, mousedown -- during which, unless it was prevented, focus
+ * moves: a button is not mouse-focusable there, so focus goes to the nearest
+ * focusable ancestor (the popover, `tabIndex={-1}`), else nowhere -- then
+ * pointerup, mouseup, click.
+ */
+function webkitClick(el: Element, detail = 1) {
+  fireEvent.pointerDown(el, { detail });
+  if (fireEvent.mouseDown(el, { detail })) {
+    let at: Element | null = el;
+    while (at && !(at.matches('input, textarea, select, a[href], [tabindex]') && !at.matches('button'))) at = at.parentElement;
+    act(() => {
+      if (at instanceof HTMLElement) at.focus();
+      else (document.activeElement as HTMLElement | null)?.blur();
+    });
+  }
+  fireEvent.pointerUp(el, { detail });
+  fireEvent.mouseUp(el, { detail });
+  fireEvent.click(el, { detail });
+}
+
+const option = (name: RegExp) => screen.getByRole('option', { name });
+const selected = () => screen.getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')?.textContent;
+const setButton = (branch: string) => screen.getByRole('button', { name: `Set ${branch} as base` });
 
 async function openPicker() {
   fireEvent.click(chip());
@@ -153,8 +202,8 @@ describe('BranchChip', () => {
     const active = () => screen.getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')?.textContent;
     expect(active()).toBe('maincurrent');
     await screen.findByText('Your work is 2 commits, 9 files against main.');
-    // Set Base does nothing for the current base.
-    expect(screen.getByRole('button', { name: 'Set Base' })).toHaveProperty('disabled', true);
+    // The current base offers no Set Base.
+    expect(within(screen.getByRole('option', { name: /^main/ })).queryByRole('button')).toBeNull();
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(active()).toMatch(/^add-export/);
     await screen.findByText('Your work becomes 1 commit, 2 files against add-export, from 2 commits, 9 files.');
@@ -181,11 +230,12 @@ describe('BranchChip', () => {
     expect(document.activeElement).toBe(chip());
   });
 
-  it('stores a remote-only branch by its name, and Set Base saves', async () => {
+  it('stores a remote-only branch by its name, and its Set Base saves', async () => {
     render(<BranchChip task={task} />);
     await openPicker();
-    fireEvent.click(screen.getByRole('option', { name: 'origin/hotfix' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Set Base' }));
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('button', { name: 'Set origin/hotfix as base' }));
     await waitFor(() => expect(db.setTaskBase).toHaveBeenCalledWith(1, 'hotfix'));
   });
 
@@ -331,8 +381,7 @@ describe('BranchChip', () => {
     await openPicker();
     const input = screen.getByRole('combobox');
     fireEvent.keyDown(input, { key: 'ArrowUp' });
-    const set = screen.getByRole('button', { name: 'Set Base' });
-    await waitFor(() => expect(set).toHaveProperty('disabled', false));
+    const set = screen.getByRole('button', { name: 'Set add-export as base' });
     fireEvent.keyDown(input, { key: 'Tab' });
     expect(document.activeElement).toBe(set);
     fireEvent.keyDown(set, { key: 'Tab' });
@@ -388,5 +437,159 @@ describe('BranchChip', () => {
       spy.mockRestore();
     }
   });
-});
 
+  // #489: Set Base did nothing in the app. It sat in the footer, and the
+  // highlight it set followed the pointer, so the pointer travelling down to
+  // it crossed other rows and handed it whichever came last: the current base,
+  // which disabled it. The action now sits on the row under the pointer.
+  describe('the action sits where the pointer is (#489)', () => {
+    it("sets the hovered row from its own Set Base, with the full pointer sequence", async () => {
+      render(<BranchChip task={task} />);
+      await openPicker();
+      pointerOver(option(/^release/), 10, 60);
+      expect(selected()).toMatch(/^release/);
+      await screen.findByText('Couldn’t measure your work against release.');
+      const set = setButton('release');
+      pointerOver(set, 400, 60);
+      webkitClick(set);
+      await waitFor(() => expect(db.setTaskBase).toHaveBeenCalledWith(1, 'release'));
+      expect(db.setTaskBase).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it("sets a sibling task's branch reached by typing, from its row's button", async () => {
+      render(<BranchChip task={task} />);
+      await openPicker();
+      fireEvent.change(screen.getByRole('combobox'), { target: { value: 'a' } });
+      expect(selected()).toMatch(/^add-export/);
+      const set = setButton('add-export');
+      pointerOver(set, 400, 40);
+      webkitClick(set);
+      await waitFor(() => expect(db.setTaskBase).toHaveBeenCalledWith(1, 'add-export'));
+    });
+
+    it('sets a row clicked anywhere on it, focus staying in the search field', async () => {
+      let finish: () => void = () => {};
+      db.setTaskBase.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)));
+      render(<BranchChip task={task} />);
+      await openPicker();
+      pointerOver(option(/^origin\/hotfix/), 10, 80);
+      webkitClick(option(/^origin\/hotfix/));
+      expect(db.setTaskBase).toHaveBeenCalledWith(1, 'hotfix');
+      expect(document.activeElement).toBe(screen.getByRole('combobox'));
+      await act(async () => finish());
+    });
+
+    it('Enter sets the row moved to with the keyboard, under a pointer that rests over another', async () => {
+      render(<BranchChip task={task} />);
+      await openPicker();
+      const input = screen.getByRole('combobox');
+      // The pointer comes to rest over "release"...
+      pointerOver(option(/^release/), 10, 60);
+      expect(selected()).toMatch(/^release/);
+      // ...and the keyboard moves on to the next row.
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(selected()).toMatch(/^origin\/hotfix/);
+      // The list re-renders (a measure lands) and the engine re-sends the
+      // pointer where it already was: not a move.
+      await screen.findByText('Couldn’t measure your work against hotfix.');
+      pointerOver(option(/^release/), 10, 60);
+      expect(selected()).toMatch(/^origin\/hotfix/);
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(db.setTaskBase).toHaveBeenCalledWith(1, 'hotfix'));
+      expect(db.setTaskBase).toHaveBeenCalledTimes(1);
+    });
+
+    it('moves the highlight with a pointer that really moves, not with a scroll under a still one', async () => {
+      render(<BranchChip task={task} />);
+      await openPicker();
+      pointerOver(option(/^release/), 10, 60);
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowUp' });
+      expect(selected()).toMatch(/^main/);
+      // The list scrolls; the row now under the still pointer is another.
+      fireEvent.scroll(screen.getByRole('listbox'));
+      pointerOver(option(/^origin\/hotfix/), 10, 60);
+      expect(selected()).toMatch(/^main/);
+      // One pixel of real movement is a move.
+      pointerOver(option(/^origin\/hotfix/), 10, 61);
+      expect(selected()).toMatch(/^origin\/hotfix/);
+    });
+
+    it('offers no Set Base on the current base, and setting it does nothing', async () => {
+      render(<BranchChip task={task} />);
+      await openPicker();
+      const main = option(/^main/);
+      pointerOver(main, 10, 40);
+      expect(selected()).toMatch(/^main/);
+      expect(within(main).queryByRole('button')).toBeNull();
+      webkitClick(main);
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+      await act(async () => {});
+      expect(db.setTaskBase).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog')).toBeTruthy();
+    });
+
+    it('says a save is running, on the row and in the footer, and does not save twice', async () => {
+      let finish: () => void = () => {};
+      db.setTaskBase.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)));
+      render(<BranchChip task={task} />);
+      await openPicker();
+      pointerOver(option(/^release/), 10, 60);
+      webkitClick(setButton('release'));
+      expect(document.activeElement).toBe(screen.getByRole('combobox'));
+      await screen.findByText('Setting the base to release…');
+      const busy = screen.getByRole('button', { name: 'Setting release as base' });
+      expect(busy).toHaveProperty('disabled', true);
+      expect(busy.textContent).toBe('Setting…');
+      // The pointer moving on does not take the saving row's button away.
+      pointerOver(option(/^origin\/hotfix/), 10, 80);
+      expect(screen.getByRole('button', { name: 'Setting release as base' })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+      webkitClick(option(/^origin\/hotfix/));
+      expect(db.setTaskBase).toHaveBeenCalledTimes(1);
+      await act(async () => finish());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it('says when the database has not answered, and closes once it does', async () => {
+      let finish: () => void = () => {};
+      db.setTaskBase.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)));
+      render(<BranchChip task={task} />);
+      await openPicker();
+      pointerOver(option(/^release/), 10, 60);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        webkitClick(setButton('release'));
+        expect(screen.getByText('Setting the base to release…')).toBeTruthy();
+        act(() => vi.advanceTimersByTime(SAVE_SLOW_MS));
+        expect(screen.getByText('Still waiting for the database to set release. Closing this does not cancel it.')).toBeTruthy();
+        // Still one write in flight: no second one to race it.
+        expect(screen.getByRole('button', { name: 'Setting release as base' })).toHaveProperty('disabled', true);
+      } finally {
+        vi.useRealTimers();
+      }
+      await act(async () => finish());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it('shows a failed save in the footer and lets it be tried again', async () => {
+      db.setTaskBase.mockImplementationOnce(async () => {
+        throw new Error('database is locked');
+      });
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        render(<BranchChip task={task} />);
+        await openPicker();
+        pointerOver(option(/^release/), 10, 60);
+        webkitClick(setButton('release'));
+        await screen.findByText('Couldn’t set the base: database is locked');
+        const set = setButton('release');
+        expect(set).toHaveProperty('disabled', false);
+        webkitClick(set);
+        await waitFor(() => expect(db.setTaskBase).toHaveBeenCalledTimes(2));
+      } finally {
+        quiet.mockRestore();
+      }
+    });
+  });
+});
