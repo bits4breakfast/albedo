@@ -234,6 +234,11 @@ describe('BranchChip', () => {
     expect(chip().getAttribute('title')).toBe('Branch fix-login, merging into main');
 
     prs.answered = true;
+    // gh answers: the picker replaces the note, and focus moves into its field.
+    prs.answered = true;
+    rerender(<BranchChip task={{ ...task }} />);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox')));
+
     rerender(<BranchChip task={{ ...task, status: 'archived' }} />);
     dialog = screen.getByRole('dialog', { name: 'Change Base' });
     expect(dialog.textContent).toContain('The task is archived');
@@ -260,7 +265,8 @@ describe('BranchChip', () => {
       term.focus();
       term.setAttribute('data-focus-auto', '');
     });
-    await waitFor(() => expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true));
+    // Back in the search field, where typing goes.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox')));
     // The user moving focus is another matter.
     act(() => (screen.getByLabelText('elsewhere') as HTMLInputElement).focus());
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -332,4 +338,55 @@ describe('BranchChip', () => {
     fireEvent.keyDown(set, { key: 'Tab' });
     expect(document.activeElement).toBe(input);
   });
+
+  it('puts focus in the search field on open, in an engine that will not focus what is hidden', async () => {
+    // WebKit and Blink refuse focus() on an element under visibility: hidden;
+    // jsdom does not. Modelled here, since the popover is hidden until placed.
+    const real = HTMLElement.prototype.focus;
+    const hidden = (el: Element | null): boolean => {
+      for (let at = el; at; at = at.parentElement) {
+        if (at instanceof HTMLElement && (at.style.visibility === 'hidden' || getComputedStyle(at).visibility === 'hidden')) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const spy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, opts) {
+      if (!hidden(this)) real.call(this, opts);
+    });
+    try {
+      render(<BranchChip task={task} />);
+      act(() => chip().focus());
+      fireEvent.click(chip());
+      await screen.findByRole('dialog', { name: 'Change Base' });
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox')));
+      // Keys go where focus is: typing filters...
+      await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(1));
+      fireEvent.change(document.activeElement as HTMLInputElement, { target: { value: 'add-exp' } });
+      await waitFor(() => expect(options()[0]).toContain('add-export'));
+      // ...and Escape closes the picker, back to the chip.
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(document.activeElement).toBe(chip());
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('puts focus on the note’s button on open, where there is a PR', async () => {
+    prs.current = { number: 12, state: 'open', baseRefName: 'add-export', url: 'https://github.com/acme/app/pull/12' } as PrStatus;
+    const real = HTMLElement.prototype.focus;
+    const spy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, opts) {
+      if (!this.closest('[style*="visibility: hidden"]')) real.call(this, opts);
+    });
+    try {
+      render(<BranchChip task={task} />);
+      fireEvent.click(chip());
+      const dialog = await screen.findByRole('dialog', { name: 'Change Base' });
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Open PR #12 on GitHub' })));
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
+

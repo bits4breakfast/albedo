@@ -38,6 +38,14 @@ import './basepicker.css';
 const POP_W = 440;
 const EDGE = 12;
 const GAP = 6;
+/**
+ * Where focus goes in the popover: the picker's search field or a note's
+ * button (marked `data-bp-entry`), else the popover itself.
+ */
+function focusEntry(pop: HTMLElement): void {
+  (pop.querySelector<HTMLElement>('[data-bp-entry]') ?? pop).focus({ preventScroll: true });
+}
+
 /** What `focusOnItsOwn` (focusAreas.ts) marks focus the app placed with. */
 const AUTO_FOCUS_ATTR = 'data-focus-auto';
 
@@ -115,7 +123,7 @@ export default function BranchChip({ task }: { task: Task }): ReactNode {
         ) : null}
       </button>
       {open && (
-        <BasePopover anchor={chipRef} popRef={popRef} onClose={close}>
+        <BasePopover anchor={chipRef} popRef={popRef} onClose={close} entry={body.kind}>
           {popoverBody(task, body, close)}
         </BasePopover>
       )}
@@ -131,7 +139,7 @@ function Note({ base, children, link }: { base: string; children: ReactNode; lin
       </p>
       {link && (
         <div className="bp-actions">
-          <button type="button" className="btn" autoFocus onClick={() => void openExternal(link.url)}>
+          <button type="button" className="btn" data-bp-entry="" onClick={() => void openExternal(link.url)}>
             {link.label}
           </button>
         </div>
@@ -178,9 +186,12 @@ function BasePopover({
   anchor,
   popRef: ref,
   onClose,
+  entry,
   children,
 }: {
   anchor: React.RefObject<HTMLButtonElement | null>;
+  /** What the popover holds; when it changes, focus goes to the new entry. */
+  entry: string;
   popRef: React.RefObject<HTMLDivElement | null>;
   onClose: (refocus: boolean) => void;
   children: ReactNode;
@@ -267,7 +278,7 @@ function BasePopover({
       const at = document.activeElement;
       if (at && (el.contains(at) || anchor.current?.contains(at))) return;
       if (!document.hasFocus()) onClose(false);
-      else if (at === null || at === document.body || at.hasAttribute(AUTO_FOCUS_ATTR)) el.focus();
+      else if (at === null || at === document.body || at.hasAttribute(AUTO_FOCUS_ATTR)) focusEntry(el);
       else onClose(false);
     }, 0);
   };
@@ -285,12 +296,17 @@ function BasePopover({
     stops[next]?.focus();
   };
 
-  // A note with no button still takes focus, so Escape and a focus leaving
-  // it work the same as in the picker.
-  useEffect(() => {
+  // Focus goes in once the popover is placed, not on mount: until then it is
+  // visibility: hidden, and WebKit will not focus anything under that (as
+  // ReviewAnyPr.tsx does; `autoFocus` would run too early). A note with no
+  // button takes focus itself, so Escape and focus leaving work the same.
+  // The same once the content changes ("Checking for a pull request…"
+  // becoming the picker), if focus is on the popover itself, not in a control.
+  const placed = place !== null;
+  useLayoutEffect(() => {
     const el = ref.current;
-    if (el && !el.contains(document.activeElement)) el.focus();
-  }, [ref]);
+    if (placed && el && (!el.contains(document.activeElement) || document.activeElement === el)) focusEntry(el);
+  }, [placed, entry, ref]);
 
   return createPortal(
     <div

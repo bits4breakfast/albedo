@@ -229,7 +229,8 @@ export default function BasePicker({ task, current, unknownPr = false, onClose }
         autoComplete="off"
         autoCorrect="off"
         autoCapitalize="off"
-        autoFocus
+        // Focused by the popover once it is placed (BranchChip.tsx).
+        data-bp-entry=""
         onChange={(e) => {
           setQuery(e.target.value);
           setMoved(null);
