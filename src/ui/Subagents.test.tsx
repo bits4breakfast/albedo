@@ -28,6 +28,7 @@ vi.mock('./SubagentInspector', () => ({
 
 const { default: Subagents } = await import('./Subagents');
 const { noteRestarts, parseHookLines } = await import('../capture/hookEvents');
+const { PAGE_STARTED_AT } = await import('../lib/pageStart');
 
 const NOW = Date.now();
 
@@ -98,7 +99,7 @@ describe('Agents band rows (#377)', () => {
       /^Build #365 polling, general-purpose, Running vitest JSON reporter for totals\. Running for 10 minutes \d+ seconds, 345\.2k tokens\. Open its transcript\.$/,
     );
     // The strip asks for the detail; the task list does not (useTasks).
-    expect(list.calls[0]).toEqual(['s1', { detail: true, restartedAt: null }]);
+    expect(list.calls[0]).toEqual(['s1', { detail: true, restartedAt: PAGE_STARTED_AT }]);
   });
 
   it('falls back to the prompt line, says Starting… before a first call, and shows no tokens it does not have', async () => {
@@ -144,24 +145,30 @@ describe('Agents band rows (#377)', () => {
 
 describe('Agents band after the session restarts (#490)', () => {
   const SID = '00000000-0000-4000-8000-000000000490';
-  const restart = (at: number) =>
-    noteRestarts(parseHookLines(JSON.stringify({ hook_event_name: 'SessionStart', session_id: SID, source: 'resume', albedo_at: at })));
+  const LATER = PAGE_STARTED_AT + 60_000;
+  const restart = (sessionId: string, at: number) =>
+    noteRestarts(
+      parseHookLines(JSON.stringify({ hook_event_name: 'SessionStart', session_id: sessionId, source: 'resume', albedo_at: at })),
+      7,
+      () => [7],
+    );
 
-  it('asks with when the session last started afresh, and asks again when it restarts', async () => {
+  it("ends waits at this page's start before any restart, then at the session's own restart, and asks again then", async () => {
     list.runs = [run({ agentId: 'a1', name: 'Live' })];
     render(<Subagents sessionId={SID} />);
     await waitFor(() => expect(list.calls).toHaveLength(1));
-    expect(list.calls[0]).toEqual([SID, { detail: true, restartedAt: null }]);
-    restart(NOW);
+    // No claude from before this page is running (lib/pageStart.ts).
+    expect(list.calls[0]).toEqual([SID, { detail: true, restartedAt: PAGE_STARTED_AT }]);
+    // A start stamped before the page (its own second, rounded down) does not move it back.
+    restart(SID, PAGE_STARTED_AT - 1_000);
     await waitFor(() => expect(list.calls).toHaveLength(2));
-    expect(list.calls[1]).toEqual([SID, { detail: true, restartedAt: NOW }]);
+    expect(list.calls[1]).toEqual([SID, { detail: true, restartedAt: PAGE_STARTED_AT }]);
+    restart(SID, LATER);
+    await waitFor(() => expect(list.calls).toHaveLength(3));
+    expect(list.calls[2]).toEqual([SID, { detail: true, restartedAt: LATER }]);
     // Another session's restart is not this strip's business.
-    noteRestarts(
-      parseHookLines(
-        JSON.stringify({ hook_event_name: 'SessionStart', session_id: '00000000-0000-4000-8000-000000000491', source: 'resume', albedo_at: NOW }),
-      ),
-    );
+    restart('00000000-0000-4000-8000-000000000491', LATER);
     await new Promise((r) => setTimeout(r, 20));
-    expect(list.calls).toHaveLength(2);
+    expect(list.calls).toHaveLength(3);
   });
 });

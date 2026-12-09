@@ -72,6 +72,7 @@ import {
   type UnwatchFn,
 } from '@tauri-apps/plugin-fs';
 import { completeLines, readRange, serialQueue } from './fileTail';
+import { taskIdsOnSession } from '../db';
 
 // ---------------------------------------------------------------------------
 // What a prompt is
@@ -165,6 +166,11 @@ export interface HookEvent {
   sessionId: string | null;
   source: string | null;
   at: number;
+  /**
+   * `at` came from the line's own stamp (`albedo_at`), not from the time it
+   * was read. Absent means read time.
+   */
+  stamped?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -198,6 +204,7 @@ export function parseHookLines(text: string, fallbackAt = Date.now()): HookEvent
         source: event === 'SessionStart' ? str(d['source']) : null,
         // Hook payloads carry no timestamp; the script stamps one (`albedo_at`).
         at: typeof d['albedo_at'] === 'number' ? (d['albedo_at'] as number) : fallbackAt,
+        stamped: typeof d['albedo_at'] === 'number',
       });
     } catch {
       /* a torn or foreign line is skipped, never fatal */
@@ -1005,7 +1012,7 @@ function refreshTask(taskId: number): Promise<void> {
     publish(taskId, currentPrompt(tail.state, answered));
     const start = latestSessionStart(events);
     if (start) publishSession(taskId, start.sessionId, start.source ?? 'unknown', start.at);
-    noteRestarts(events);
+    await noteRestartsOf(taskId, events);
   });
 }
 
@@ -1062,14 +1069,19 @@ function publishSession(taskId: number, sessionId: string, source: string, at: n
  * SessionStart sources after which nothing a session's earlier `claude`
  * process left running in the background is alive. A subagent "waiting on
  * its own background work" is a promise that the same process notifies
- * again; once that process is gone, nothing will.
+ * again; once that process is gone, nothing will. The owner's decision
+ * (2026-12-09, #490; CLAUDE.md).
  *
  * `compact` is NOT one. Measured on Claude Code 2.1.312: a
  * `run_in_background` shell started before an auto-compact was reported to
  * the model as "still running" right after it, and its `completed`
- * notification came five minutes after the compact. `clear` names the new
- * session, which has nothing older to end; it is listed so a session left
- * by `/clear` and come back to by `/resume` reads the same either way.
+ * notification came five minutes after the compact.
+ *
+ * `clear` names the session it starts, which is new and has nothing older to
+ * end. The edge is `/clear` and then `/resume` back to the old session in the
+ * same process: that `resume` counts, though the process did not change. Not
+ * measured whether `/clear` stops background work; if it did not, an agent
+ * still waiting there reads Finished until it writes again.
  */
 const RESTART_SOURCES: ReadonlySet<string> = new Set(['startup', 'resume', 'clear']);
 
@@ -1077,15 +1089,42 @@ const RESTART_SOURCES: ReadonlySet<string> = new Set(['startup', 'resume', 'clea
 const restarts = new Map<string, number>();
 const restartListeners = new Set<(sessionId: string) => void>();
 
+/** The sessions `events` may say started afresh. */
+function restartCandidates(events: readonly HookEvent[]): string[] {
+  const out = new Set<string>();
+  for (const e of events)
+    if (e.event === 'SessionStart' && e.sessionId && e.stamped === true && RESTART_SOURCES.has(e.source ?? ''))
+      out.add(e.sessionId);
+  return [...out];
+}
+
 /**
- * Note the restarts among `events`. Every SessionStart is read, not only the
- * latest: a `compact` after a `resume` in one read must not hide the resume.
- * Exported for tests.
+ * Note the restarts among `events`, read from task `fromTask`'s event file.
+ * Every SessionStart is read, not only the latest: a `compact` after a
+ * `resume` in one read must not hide the resume.
+ *
+ * A start counts only when no OTHER task holds that session (`holdersOf`:
+ * the tasks whose `session_id` it is as the event is read; null when that
+ * could not be read, which counts nothing). A `/resume` of task A's session
+ * in task B's terminal starts a second process beside A's, and ends nothing
+ * of A's. Only a line's own stamp counts: a read-time fallback would date a
+ * start late, and end a wait that began after it.
  */
-export function noteRestarts(events: readonly HookEvent[]): void {
+export function noteRestarts(
+  events: readonly HookEvent[],
+  fromTask: number,
+  holdersOf: (sessionId: string) => readonly number[] | null,
+): void {
+  const counted = new Set(
+    restartCandidates(events).filter((id) => {
+      const holders = holdersOf(id);
+      return holders !== null && holders.every((t) => t === fromTask);
+    }),
+  );
   const changed = new Set<string>();
   for (const e of events) {
-    if (e.event !== 'SessionStart' || !e.sessionId || !RESTART_SOURCES.has(e.source ?? '')) continue;
+    if (e.event !== 'SessionStart' || !e.sessionId || !counted.has(e.sessionId)) continue;
+    if (e.stamped !== true || !RESTART_SOURCES.has(e.source ?? '')) continue;
     if ((restarts.get(e.sessionId) ?? -Infinity) >= e.at) continue;
     restarts.set(e.sessionId, e.at);
     changed.add(e.sessionId);
@@ -1100,11 +1139,27 @@ export function noteRestarts(events: readonly HookEvent[]): void {
     }
 }
 
+/** {@link noteRestarts}, with who holds each session read from the database. */
+async function noteRestartsOf(taskId: number, events: readonly HookEvent[]): Promise<void> {
+  const ids = restartCandidates(events);
+  if (ids.length === 0) return;
+  const holders = new Map<string, readonly number[] | null>();
+  for (const id of ids) {
+    try {
+      holders.set(id, await taskIdsOnSession(id));
+    } catch {
+      holders.set(id, null); // unknown counts nothing
+    }
+  }
+  noteRestarts(events, taskId, (id) => holders.get(id) ?? null);
+}
+
 /**
  * When `sessionId` last started afresh -- a new `claude` process on it, or
- * `/clear`/`/resume` inside Claude Code -- as seen by this run of Albedo;
- * null when not seen. Whole seconds (HOOK_SCRIPT's stamp). Background work
- * the session left running before it is over (#490).
+ * `/clear`/`/resume` inside Claude Code -- in its own task's terminal, as
+ * seen by this page; null when not seen. In ms, rounded down to the second
+ * (HOOK_SCRIPT's stamp). Background work the session left running before it
+ * is over (#490).
  */
 export function sessionRestartedAt(sessionId: string): number | null {
   return restarts.get(sessionId) ?? null;

@@ -760,35 +760,67 @@ describe('sessionRestartedAt (#490)', () => {
   const start = (sessionId: string, source: string, at: number) =>
     JSON.stringify({ hook_event_name: 'SessionStart', session_id: sessionId, source, albedo_at: at });
   const sid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  /** Read from task 1's file, with session `s` held by `holders`. */
+  const note = (text: string, holders: readonly number[] | null = [1], fromTask = 1) =>
+    noteRestarts(parseHookLines(text), fromTask, () => holders);
 
   it('is unknown until a SessionStart is seen', () => {
     expect(sessionRestartedAt(sid(1))).toBeNull();
   });
 
   it('moves on for startup, resume and clear, never for compact', () => {
-    noteRestarts(parseHookLines(start(sid(2), 'compact', 5_000)));
+    note(start(sid(2), 'compact', 5_000));
     expect(sessionRestartedAt(sid(2))).toBeNull();
     for (const [i, source] of ['startup', 'resume', 'clear'].entries()) {
-      noteRestarts(parseHookLines(start(sid(3 + i), source, 7_000)));
+      note(start(sid(3 + i), source, 7_000));
       expect(sessionRestartedAt(sid(3 + i))).toBe(7_000);
     }
   });
 
   it('reads every SessionStart in a batch: a compact after a resume does not hide it', () => {
-    noteRestarts(parseHookLines([start(sid(10), 'resume', 9_000), start(sid(10), 'compact', 9_500)].join('\n')));
+    note([start(sid(10), 'resume', 9_000), start(sid(10), 'compact', 9_500)].join('\n'));
     expect(sessionRestartedAt(sid(10))).toBe(9_000);
+  });
+
+  it("counts a resume in the session's own task's terminal, not in another task's", () => {
+    // Task 2's terminal ran /resume on the session task 1 holds: task 1's
+    // process is still on it, and nothing of its own has ended.
+    note(start(sid(30), 'resume', 30_000), [1], 2);
+    expect(sessionRestartedAt(sid(30))).toBeNull();
+    // Held by both: still another task's process.
+    note(start(sid(30), 'resume', 31_000), [1, 2], 2);
+    expect(sessionRestartedAt(sid(30))).toBeNull();
+    // Its own task's terminal restarted it.
+    note(start(sid(30), 'resume', 32_000), [1], 1);
+    expect(sessionRestartedAt(sid(30))).toBe(32_000);
+  });
+
+  it('counts a session no task holds yet (a /resume the terminal is about to follow), not one it cannot tell', () => {
+    note(start(sid(31), 'resume', 33_000), [], 1);
+    expect(sessionRestartedAt(sid(31))).toBe(33_000);
+    note(start(sid(32), 'resume', 33_000), null, 1);
+    expect(sessionRestartedAt(sid(32))).toBeNull();
+  });
+
+  it('needs the line\'s own stamp: a read-time fallback counts nothing', () => {
+    noteRestarts(
+      parseHookLines(JSON.stringify({ hook_event_name: 'SessionStart', session_id: sid(40), source: 'resume' }), 40_000),
+      1,
+      () => [1],
+    );
+    expect(sessionRestartedAt(sid(40))).toBeNull();
   });
 
   it('never goes back, and tells subscribers only when it moves on', () => {
     const heard: string[] = [];
     const off = onSessionRestart((id) => heard.push(id));
-    noteRestarts(parseHookLines(start(sid(20), 'resume', 20_000)));
-    noteRestarts(parseHookLines(start(sid(20), 'resume', 20_000))); // the same line read again
-    noteRestarts(parseHookLines(start(sid(20), 'startup', 10_000))); // older
+    note(start(sid(20), 'resume', 20_000));
+    note(start(sid(20), 'resume', 20_000)); // the same line read again
+    note(start(sid(20), 'startup', 10_000)); // older
     expect(sessionRestartedAt(sid(20))).toBe(20_000);
     expect(heard).toEqual([sid(20)]);
     off();
-    noteRestarts(parseHookLines(start(sid(20), 'resume', 30_000)));
+    note(start(sid(20), 'resume', 30_000));
     expect(heard).toEqual([sid(20)]);
     expect(sessionRestartedAt(sid(20))).toBe(30_000);
   });

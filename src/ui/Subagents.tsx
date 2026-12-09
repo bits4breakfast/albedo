@@ -47,6 +47,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { listSubagents, type SubagentRun } from '../db/subagents';
 import { onCaptureUpdate } from '../capture';
 import { onSessionRestart, sessionRestartedAt } from '../capture/hookEvents';
+import { PAGE_STARTED_AT } from '../lib/pageStart';
 import StatusDot from './StatusDot';
 import SubagentInspector from './SubagentInspector';
 import {
@@ -83,6 +84,15 @@ export interface SubagentsProps {
   taskTitle?: string | null;
 }
 
+/**
+ * When everything this session left running in the background was last
+ * ended (#490): its own terminal's newest restart, or this page's start --
+ * no `claude` from before it is still running (lib/pageStart.ts).
+ */
+function restartedSince(sessionId: string): number {
+  return Math.max(sessionRestartedAt(sessionId) ?? -Infinity, PAGE_STARTED_AT);
+}
+
 export default function Subagents({ sessionId, taskTitle = null }: SubagentsProps): ReactNode {
   const [runs, setRuns] = useState<SubagentRun[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
@@ -106,7 +116,7 @@ export default function Subagents({ sessionId, taskTitle = null }: SubagentsProp
       return;
     }
     let cancelled = false;
-    void listSubagents(sessionId, { detail: true, restartedAt: sessionRestartedAt(sessionId) })
+    void listSubagents(sessionId, { detail: true, restartedAt: restartedSince(sessionId) })
       .then((next) => {
         if (!cancelled && alive.current) setRuns(next);
       })
