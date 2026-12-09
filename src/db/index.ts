@@ -575,6 +575,17 @@ export async function findTaskByWorktreePath(
 }
 
 /**
+ * Every task on this session, archived ones included: normally one, two when
+ * a terminal ran `/resume` on another task's conversation (sessionLink.ts).
+ */
+export async function taskIdsOnSession(sessionId: string): Promise<number[]> {
+  if (!sessionId) return [];
+  const db = await getDb();
+  const rows = await db.select<{ id: number }[]>('SELECT id FROM tasks WHERE session_id = $1', [sessionId]);
+  return rows.map((r) => r.id);
+}
+
+/**
  * The task whose session this is. Exact: Albedo chooses the id when it spawns
  * (`--session-id`), resumes it by that id, and follows `/clear` and `/resume`
  * through the SessionStart hook -- so this, not the folder, is how a
