@@ -46,6 +46,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { listSubagents, type SubagentRun } from '../db/subagents';
 import { onCaptureUpdate } from '../capture';
+import { onSessionRestart, sessionRestartedAt } from '../capture/hookEvents';
 import StatusDot from './StatusDot';
 import SubagentInspector from './SubagentInspector';
 import {
@@ -105,7 +106,7 @@ export default function Subagents({ sessionId, taskTitle = null }: SubagentsProp
       return;
     }
     let cancelled = false;
-    void listSubagents(sessionId, { detail: true })
+    void listSubagents(sessionId, { detail: true, restartedAt: sessionRestartedAt(sessionId) })
       .then((next) => {
         if (!cancelled && alive.current) setRuns(next);
       })
@@ -136,6 +137,15 @@ export default function Subagents({ sessionId, taskTitle = null }: SubagentsProp
       off();
       if (timer !== 0) window.clearTimeout(timer);
     };
+  }, [sessionId]);
+
+  // A restart ends what its agents were waiting on (#490), and may write no
+  // row the capture above would hear of.
+  useEffect(() => {
+    if (sessionId === null) return;
+    return onSessionRestart((id) => {
+      if (id === sessionId) setReloadKey((k) => k + 1);
+    });
   }, [sessionId]);
 
   const { live, waiting } = stripRuns(runs);

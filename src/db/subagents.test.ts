@@ -227,6 +227,94 @@ describe('buildRuns: a subagent stopped, resumed, or waiting on its own work (#1
   });
 });
 
+// --- #490: "waiting" outlived by a restart ---------------------------------
+
+describe('buildRuns: a waiting agent whose session started afresh since (#490)', () => {
+  const HOUR = 3_600_000;
+  const spawned = now - 30 * HOUR;
+  /** The waiting notice as the real one came: a queued_command attachment, mid-turn. */
+  const waitingQueuedAt = (agentId: string, ts: number) =>
+    markRows([noticeAttachmentLine(agentNotification({ agentId, waiting: true, description: 'Build fix for issue 12' }), ts)], ts);
+  /** Its own last rows, as two of the real ones ended: a final hand-back call and its result. */
+  const handBackTail = (agentId: string, ts: number) => [
+    tail(agentId, 300, 'tool_use', ts - 150, null, {
+      message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'hb', name: 'SubagentHandback', input: { message: 'PR #7 is open.' } }] },
+    }),
+    tail(agentId, 301, 'tool_result', ts, '{"success":true,"message":"Report delivered to your caller."}'),
+  ];
+  /** ... and as the other real ones ended: a closing answer with end_turn. */
+  const endTurnTail = (agentId: string, ts: number) => [
+    tail(agentId, 300, 'assistant', ts, 'Nothing has changed since my last report.', { message: { stop_reason: 'end_turn' } }),
+  ];
+  const stopped = now - 22 * HOUR;
+  const restarted = now - HOUR;
+
+  it('clears agents the session left waiting before it restarted, either way they ended', () => {
+    const runs = buildRuns(
+      [agg('hb', 120, spawned, stopped - 50), agg('et', 80, spawned, stopped - 40)],
+      [...handBackTail('hb', stopped - 50), ...endTurnTail('et', stopped - 40)],
+      [],
+      { marks: marksByAgent([...waitingQueuedAt('hb', stopped), ...waitingQueuedAt('et', stopped + 10)]), restartedAt: restarted, now },
+    );
+    expect(runs.map((r) => [r.agentId, r.status, r.waiting])).toEqual([
+      ['hb', 'idle', false],
+      ['et', 'idle', false],
+    ]);
+  });
+
+  it('keeps a waiting agent In Background with no restart since, whatever its own file ends with (#139)', () => {
+    for (const restartedAt of [null, undefined, stopped - HOUR]) {
+      const runs = buildRuns([agg('hb', 120, spawned, stopped - 50)], handBackTail('hb', stopped - 50), [], {
+        marks: marksByAgent(waitingQueuedAt('hb', stopped)),
+        restartedAt,
+        now,
+      });
+      expect(runs[0]).toMatchObject({ status: 'idle', waiting: true });
+    }
+  });
+
+  it('a restart does not end a wait that began after it', () => {
+    const runs = buildRuns([agg('a1', 40, restarted, now - 5_000)], endTurnTail('a1', now - 5_000), [], {
+      marks: marksByAgent(waitingQueuedAt('a1', now - 4_000)),
+      restartedAt: restarted,
+      now,
+    });
+    expect(runs[0]).toMatchObject({ status: 'idle', waiting: true });
+  });
+
+  it('a later plain completion still wins, restart or not', () => {
+    for (const restartedAt of [null, restarted]) {
+      const runs = buildRuns([agg('a1', 90, spawned, stopped + 60_000)], [handBack('a1', stopped + 60_000)], [], {
+        marks: marksByAgent([...waitingQueuedAt('a1', stopped), ...finishedAt('a1', stopped + 61_000)]),
+        restartedAt,
+        now,
+      });
+      expect(runs[0]).toMatchObject({ status: 'idle', waiting: false });
+    }
+  });
+
+  it('an agent resumed with SendMessage after the restart is Running, timed from the resume', () => {
+    const resume = now - 30_000;
+    const runs = buildRuns(
+      [agg('a1', 90, spawned, now - 2_000)],
+      [tail('a1', 80, 'user', resume, 'Carry on'), tail('a1', 81, 'tool_result', now - 2_000, 'ok')],
+      [],
+      { marks: marksByAgent([...waitingQueuedAt('a1', stopped), ...resumedAt('a1', resume)]), restartedAt: restarted, now },
+    );
+    expect(runs[0]).toMatchObject({ status: 'running', waiting: false, runStartTs: resume });
+  });
+
+  it('one that went on by itself after waiting, then fell quiet before the restart, is not waiting', () => {
+    const runs = buildRuns(
+      [agg('a1', 50, spawned, stopped + 5 * 60_000)],
+      [tail('a1', 61, 'tool_result', stopped + 5 * 60_000, 'ok')],
+      [],
+      { marks: marksByAgent(waitingQueuedAt('a1', stopped)), restartedAt: restarted, now },
+    );
+    expect(runs[0]).toMatchObject({ status: 'idle', waiting: false });
+  });
+});
+
 describe('selfResumeAfter', () => {
   it('is the latest stop before the newest row, unless SendMessage came after it', () => {
     expect(selfResumeAfter(undefined, 100)).toBeNull();

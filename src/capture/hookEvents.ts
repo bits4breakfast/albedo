@@ -1005,6 +1005,7 @@ function refreshTask(taskId: number): Promise<void> {
     publish(taskId, currentPrompt(tail.state, answered));
     const start = latestSessionStart(events);
     if (start) publishSession(taskId, start.sessionId, start.source ?? 'unknown', start.at);
+    noteRestarts(events);
   });
 }
 
@@ -1051,6 +1052,70 @@ function publishSession(taskId: number, sessionId: string, source: string, at: n
       /* a broken subscriber must not stall the others */
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// When a session last started afresh (#490)
+// ---------------------------------------------------------------------------
+
+/**
+ * SessionStart sources after which nothing a session's earlier `claude`
+ * process left running in the background is alive. A subagent "waiting on
+ * its own background work" is a promise that the same process notifies
+ * again; once that process is gone, nothing will.
+ *
+ * `compact` is NOT one. Measured on Claude Code 2.1.312: a
+ * `run_in_background` shell started before an auto-compact was reported to
+ * the model as "still running" right after it, and its `completed`
+ * notification came five minutes after the compact. `clear` names the new
+ * session, which has nothing older to end; it is listed so a session left
+ * by `/clear` and come back to by `/resume` reads the same either way.
+ */
+const RESTART_SOURCES: ReadonlySet<string> = new Set(['startup', 'resume', 'clear']);
+
+/** Per session id: its newest SessionStart with a {@link RESTART_SOURCES} source, ms. */
+const restarts = new Map<string, number>();
+const restartListeners = new Set<(sessionId: string) => void>();
+
+/**
+ * Note the restarts among `events`. Every SessionStart is read, not only the
+ * latest: a `compact` after a `resume` in one read must not hide the resume.
+ * Exported for tests.
+ */
+export function noteRestarts(events: readonly HookEvent[]): void {
+  const changed = new Set<string>();
+  for (const e of events) {
+    if (e.event !== 'SessionStart' || !e.sessionId || !RESTART_SOURCES.has(e.source ?? '')) continue;
+    if ((restarts.get(e.sessionId) ?? -Infinity) >= e.at) continue;
+    restarts.set(e.sessionId, e.at);
+    changed.add(e.sessionId);
+  }
+  for (const id of changed)
+    for (const cb of [...restartListeners]) {
+      try {
+        cb(id);
+      } catch {
+        /* a broken subscriber must not stall the others */
+      }
+    }
+}
+
+/**
+ * When `sessionId` last started afresh -- a new `claude` process on it, or
+ * `/clear`/`/resume` inside Claude Code -- as seen by this run of Albedo;
+ * null when not seen. Whole seconds (HOOK_SCRIPT's stamp). Background work
+ * the session left running before it is over (#490).
+ */
+export function sessionRestartedAt(sessionId: string): number | null {
+  return restarts.get(sessionId) ?? null;
+}
+
+/** Called with the session id each time {@link sessionRestartedAt} moves on. */
+export function onSessionRestart(cb: (sessionId: string) => void): () => void {
+  restartListeners.add(cb);
+  return () => {
+    restartListeners.delete(cb);
+  };
 }
 
 const TASK_FILE = /task-(\d+)\.jsonl$/;

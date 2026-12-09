@@ -27,6 +27,7 @@ vi.mock('./SubagentInspector', () => ({
 }));
 
 const { default: Subagents } = await import('./Subagents');
+const { noteRestarts, parseHookLines } = await import('../capture/hookEvents');
 
 const NOW = Date.now();
 
@@ -97,7 +98,7 @@ describe('Agents band rows (#377)', () => {
       /^Build #365 polling, general-purpose, Running vitest JSON reporter for totals\. Running for 10 minutes \d+ seconds, 345\.2k tokens\. Open its transcript\.$/,
     );
     // The strip asks for the detail; the task list does not (useTasks).
-    expect(list.calls[0]).toEqual(['s1', { detail: true }]);
+    expect(list.calls[0]).toEqual(['s1', { detail: true, restartedAt: null }]);
   });
 
   it('falls back to the prompt line, says Starting… before a first call, and shows no tokens it does not have', async () => {
@@ -138,5 +139,29 @@ describe('Agents band rows (#377)', () => {
     const { container } = render(<Subagents sessionId="s1" />);
     await waitFor(() => expect(list.calls).toHaveLength(1));
     expect(container.querySelector('.sa-bar')).toBeNull();
+  });
+});
+
+describe('Agents band after the session restarts (#490)', () => {
+  const SID = '00000000-0000-4000-8000-000000000490';
+  const restart = (at: number) =>
+    noteRestarts(parseHookLines(JSON.stringify({ hook_event_name: 'SessionStart', session_id: SID, source: 'resume', albedo_at: at })));
+
+  it('asks with when the session last started afresh, and asks again when it restarts', async () => {
+    list.runs = [run({ agentId: 'a1', name: 'Live' })];
+    render(<Subagents sessionId={SID} />);
+    await waitFor(() => expect(list.calls).toHaveLength(1));
+    expect(list.calls[0]).toEqual([SID, { detail: true, restartedAt: null }]);
+    restart(NOW);
+    await waitFor(() => expect(list.calls).toHaveLength(2));
+    expect(list.calls[1]).toEqual([SID, { detail: true, restartedAt: NOW }]);
+    // Another session's restart is not this strip's business.
+    noteRestarts(
+      parseHookLines(
+        JSON.stringify({ hook_event_name: 'SessionStart', session_id: '00000000-0000-4000-8000-000000000491', source: 'resume', albedo_at: NOW }),
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(list.calls).toHaveLength(2);
   });
 });
