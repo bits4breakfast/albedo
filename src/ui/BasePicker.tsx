@@ -16,7 +16,12 @@
  * travelling down to it crossed other rows and handed it whichever came last
  * (the current base, so it was disabled and the click did nothing). Only real
  * pointer movement moves the highlight: not a scroll, and not the list
- * re-rendering under a still pointer. The current base's row has no button.
+ * re-rendering under a still pointer, nor the first move after opening (the
+ * popover may open under the pointer). The current base's row has no button,
+ * and the button is for the pointer only (not a Tab stop, hidden from the
+ * accessibility tree): Enter is the keyboard's way. A double click sets once,
+ * and its second half is swallowed rather than landing on what the closed
+ * popover uncovered.
  * The search field keeps focus throughout. Escape and a click outside close
  * it (BranchChip). The WAI-ARIA combobox pattern, as the New Task dialog's
  * branch field.
@@ -47,6 +52,48 @@ const MEASURE_DELAY_MS = 150;
  * itself within about 35 s: a 5 s busy timeout, a 30 s wait for a connection).
  */
 export const SAVE_SLOW_MS = 8000;
+
+/**
+ * How long after a click that set the base the rest of that gesture is
+ * swallowed: a double click's second half would otherwise land on whatever
+ * the closed popover uncovered (a terminal, a transcript button, an
+ * Allow/Deny card).
+ */
+export const GESTURE_TAIL_MS = 500;
+
+const TAIL_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'] as const;
+
+/**
+ * Swallow, in the capture phase, the pointer events of the gesture whose
+ * first click was at `clickedAt` (a `performance.now()` time), until its
+ * dblclick or {@link GESTURE_TAIL_MS} after that click, whichever is first.
+ * Only that one gesture: the listeners go when it ends.
+ */
+let endTail: (() => void) | null = null;
+
+/** End a gesture tail still being swallowed (tests: one test's tail is not the next's). */
+export function endGestureTail(): void {
+  endTail?.();
+}
+
+function swallowGestureTail(clickedAt: number): void {
+  endGestureTail();
+  const left = GESTURE_TAIL_MS - (performance.now() - clickedAt);
+  if (left <= 0) return;
+  const stop = (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'dblclick') done();
+  };
+  const done = () => {
+    window.clearTimeout(timer);
+    for (const t of TAIL_EVENTS) window.removeEventListener(t, stop, true);
+    if (endTail === done) endTail = null;
+  };
+  endTail = done;
+  for (const t of TAIL_EVENTS) window.addEventListener(t, stop, true);
+  const timer = window.setTimeout(done, left);
+}
 
 type Lists = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; list: BranchList; siblings: SiblingBranch[] };
 
@@ -176,15 +223,22 @@ export default function BasePicker({ task, current, unknownPr = false, onClose }
     listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView?.({ block: 'nearest' });
   }, [active]);
 
-  /** Set `base`: the highlighted row's, or the row clicked. */
-  const save = async (base: string | null = candidate) => {
-    if (base === null || base === current || saving !== null) return;
+  /** A save is on its way: read before `saving` has re-rendered (a double click). */
+  const inFlight = useRef(false);
+  /**
+   * Set `base`: the highlighted row's, or the row clicked. `clickedAt`: a
+   * click started it, and the rest of that click's gesture is swallowed once
+   * the popover closes.
+   */
+  const save = async (base: string | null = candidate, clickedAt?: number) => {
+    if (base === null || base === current || inFlight.current) return;
     try {
       assertValidRefName(base, 'base branch');
     } catch (e) {
       setSaveError(messageOf(e));
       return;
     }
+    inFlight.current = true;
     setSaving(base);
     setSlow(false);
     setSaveError(null);
@@ -196,9 +250,13 @@ export default function BasePicker({ task, current, unknownPr = false, onClose }
     try {
       await setTaskBase(task.id, base);
       console.info('[base] set the base of task', task.id, 'in', Math.round(performance.now() - started), 'ms');
-      if (mounted.current) onClose(true);
+      if (mounted.current) {
+        if (clickedAt !== undefined) swallowGestureTail(clickedAt);
+        onClose(true);
+      }
     } catch (e) {
       console.error('[base] could not set the base of task', task.id, e);
+      inFlight.current = false;
       if (!mounted.current) return;
       setSaveError(`Couldn’t set the base: ${messageOf(e)}`);
       setSaving(null);
@@ -249,13 +307,15 @@ export default function BasePicker({ task, current, unknownPr = false, onClose }
       saving={saving === null ? null : saving === r.value}
       onPointerMove={(e) => {
         const was = pointerAt.current;
-        if (was && was.x === e.clientX && was.y === e.clientY) return;
+        // No position known yet (the popover may open under the pointer): this
+        // move only tells us where it is; the window listener records it.
+        if (was === null || (was.x === e.clientX && was.y === e.clientY)) return;
         if (i !== active) setActive(i);
       }}
       onSet={() => {
         setActive(i);
         inputRef.current?.focus();
-        void save(r.value);
+        void save(r.value, performance.now());
       }}
     />
   );
@@ -376,6 +436,12 @@ function BaseOption({
         <button
           type="button"
           className="btn btn-primary bp-set"
+          // For the pointer only: it comes and goes with the highlight, and a
+          // focused button unmounting would drop focus to the body. Enter in
+          // the search field is the keyboard's and a screen reader's way,
+          // and an option's children are presentational anyway.
+          tabIndex={-1}
+          aria-hidden="true"
           aria-label={saving === true ? `Setting ${row.label} as base` : `Set ${row.label} as base`}
           disabled={saving !== null}
           // As the row: focus stays in the search field.
