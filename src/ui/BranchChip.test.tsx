@@ -1,47 +1,225 @@
 /**
  * @vitest-environment jsdom
+ *
+ * The branch chip and the base popover it opens (#487): with no PR, a picker
+ * that lists other tasks' branches first, previews the measured work and sets
+ * the task's base; with a PR, a note that the PR decides, and a link to it.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import type { PrStatus } from '../gh/prStatus';
 import type { Task } from '../types';
 
 const prs = vi.hoisted(() => ({ current: null as PrStatus | null }));
 vi.mock('../gh/prStore', () => ({ usePrStatus: () => prs.current }));
-const stacks = vi.hoisted(() => ({ current: null as { base: string; how: 'on' | 'older' } | null }));
-vi.mock('../git/stackBase', () => ({ detectStackBase: async () => stacks.current }));
+
+const db = vi.hoisted(() => ({
+  tasks: [] as Partial<Task>[],
+  setTaskBase: vi.fn(async (_id: number, _base: string) => {}),
+}));
+vi.mock('../db', () => ({
+  listTasks: async () => db.tasks,
+  setTaskBase: db.setTaskBase,
+}));
+
+vi.mock('../git/worktree', async (importActual) => ({
+  ...(await importActual<typeof import('../git/worktree')>()),
+  listBranches: async () => ({
+    current: 'main',
+    all: ['main', 'fix-login', 'add-export', 'release', 'origin/main', 'origin/hotfix', 'origin/fix-login'],
+    locals: ['main', 'fix-login', 'add-export', 'release'],
+    recentLocals: ['fix-login', 'add-export', 'release', 'main'],
+    remoteRefs: ['origin/main', 'origin/hotfix', 'origin/fix-login'],
+    remotes: ['origin'],
+  }),
+}));
+
+const git = vi.hoisted(() => ({
+  measures: new Map<string, { commits: number; files: number } | null>(),
+  tips: new Set<string>(),
+}));
+vi.mock('../git/basePreview', () => ({
+  measureWork: vi.fn(async (_t: unknown, base: string) => git.measures.get(base) ?? null),
+  tipInHistory: vi.fn(async (_wt: string, branch: string) => git.tips.has(branch)),
+}));
+const opened = vi.hoisted(() => [] as string[]);
+vi.mock('../lib/openUrl', () => ({ openExternal: async (u: string) => void opened.push(u) }));
 
 import BranchChip from './BranchChip';
+import { requestBasePicker, resetBasePickerRequestsForTests } from './basePickerRequests';
 
+const task = {
+  id: 1,
+  kind: 'work',
+  status: 'idle',
+  title: 'Fix login',
+  repoPath: '/r',
+  worktreePath: '/w/fix-login',
+  branch: 'fix-login',
+  baseBranch: 'main',
+  reviewUrl: null,
+} as Task;
+
+beforeEach(() => {
+  prs.current = null;
+  db.tasks = [
+    task,
+    { id: 2, kind: 'work', status: 'idle', title: 'Add export', repoPath: '/r', branch: 'add-export' },
+    { id: 3, kind: 'work', status: 'archived', title: 'Old', repoPath: '/r', branch: 'old-work' },
+    { id: 4, kind: 'work', status: 'idle', title: 'Elsewhere', repoPath: '/other', branch: 'other-repo' },
+    { id: 5, kind: 'chat', status: 'idle', title: 'A chat', repoPath: '/r', branch: '' },
+  ];
+  git.measures = new Map([
+    ['main', { commits: 2, files: 9 }],
+    ['add-export', { commits: 1, files: 2 }],
+  ]);
+  git.tips = new Set(['add-export']);
+  db.setTaskBase.mockClear();
+  opened.length = 0;
+  resetBasePickerRequestsForTests();
+});
 afterEach(cleanup);
 
-const task = { id: 1, kind: 'work', status: 'idle', worktreePath: '/w', branch: 'fix-login', baseBranch: 'main' } as Task;
+const chip = () => screen.getByRole('button', { name: /fix-login/ });
+const options = () => screen.getAllByRole('option').map((o) => o.textContent);
+
+async function openPicker() {
+  fireEvent.click(chip());
+  const dialog = await screen.findByRole('dialog', { name: 'Change Base' });
+  await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(0));
+  return dialog;
+}
 
 describe('BranchChip', () => {
-  it('shows the branch and the base it was cut from', () => {
-    prs.current = null;
-    stacks.current = null;
+  it('shows the branch and its base, as a button that says what a click does', () => {
     const { container } = render(<BranchChip task={task} />);
     expect(container.textContent).toBe('fix-login→into main');
-    expect(container.querySelector('.main-ident-branch')?.getAttribute('title')).toBe('Branch fix-login, cut from main');
+    expect(chip().getAttribute('title')).toBe('Branch fix-login, merging into main. Click to change the base');
+    expect(chip().getAttribute('aria-expanded')).toBe('false');
   });
 
   it("shows the PR's base once there is a PR", () => {
-    prs.current = { number: 12, baseRefName: 'add-export' } as PrStatus;
+    prs.current = { number: 12, baseRefName: 'add-export', url: 'https://github.com/acme/app/pull/12' } as PrStatus;
     const { container } = render(<BranchChip task={task} />);
     expect(container.querySelector('.main-ident-base')?.textContent).toBe('→into add-export');
-    expect(container.querySelector('.main-ident-branch')?.getAttribute('title')).toBe(
-      'Branch fix-login, merging into add-export (PR #12)',
-    );
+    expect(chip().getAttribute('title')).toBe('Branch fix-login, merging into add-export, the base of PR #12');
   });
 
-  it('shows a restack git found, and asks for a rebase when the parent was rewritten', async () => {
-    prs.current = null;
-    stacks.current = { base: 'add-export', how: 'older' };
-    const { container } = render(<BranchChip task={task} />);
-    await waitFor(() => expect(container.querySelector('.main-ident-stale')?.textContent).toBe('needs rebase'));
-    expect(container.querySelector('.main-ident-base')?.textContent).toBe('→into add-exportneeds rebase');
-    expect(container.querySelector('.main-ident-branch')?.getAttribute('title')).toContain('needs rebasing onto it (cut from main)');
+  it('with a PR, says the PR decides and links to it, offering no picker', async () => {
+    prs.current = { number: 12, baseRefName: 'add-export', url: 'https://github.com/acme/app/pull/12' } as PrStatus;
+    render(<BranchChip task={task} />);
+    fireEvent.click(chip());
+    const dialog = await screen.findByRole('dialog', { name: 'Change Base' });
+    expect(dialog.textContent).toContain('Merges into add-export, the base of PR #12');
+    expect(dialog.textContent).toContain('edit the pull request’s base on GitHub');
+    expect(within(dialog).queryByRole('combobox')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open PR #12 on GitHub' }));
+    expect(opened).toEqual(['https://github.com/acme/app/pull/12']);
+  });
+
+  it("lists other tasks' branches first, then branches, never its own", async () => {
+    render(<BranchChip task={task} />);
+    const dialog = await openPicker();
+    expect(dialog.textContent).toContain('Merges into main. This task has no PR, so you choose.');
+    const groups = within(dialog).getAllByRole('group');
+    expect(groups.map((g) => g.getAttribute('aria-labelledby') && document.getElementById(g.getAttribute('aria-labelledby')!)?.textContent)).toEqual([
+      'Other tasks’ branches',
+      'Branches',
+    ]);
+    // Same repo, not archived, not a chat; the sibling is not listed again below.
+    expect(within(groups[0]!).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      expect.stringMatching(/^add-exportAdd export/),
+    ]);
+    await waitFor(() => expect(within(groups[0]!).getByRole('option').textContent).toContain('contains its tip'));
+    const below = within(groups[1]!).getAllByRole('option').map((o) => o.textContent);
+    expect(below).toEqual(['maincurrent', 'release', 'origin/hotfix']);
+    expect(options().some((o) => o?.startsWith('fix-login') || o?.startsWith('origin/fix-login'))).toBe(false);
+  });
+
+  it('opens on the current base, and previews the work against the highlighted branch', async () => {
+    render(<BranchChip task={task} />);
+    await openPicker();
+    const input = screen.getByRole('combobox');
+    expect(document.activeElement).toBe(input);
+    const active = () => screen.getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')?.textContent;
+    expect(active()).toBe('maincurrent');
+    await screen.findByText('Your work is 2 commits, 9 files against main.');
+    // Set Base does nothing for the current base.
+    expect(screen.getByRole('button', { name: 'Set Base' })).toHaveProperty('disabled', true);
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(active()).toMatch(/^add-export/);
+    await screen.findByText('Your work becomes 1 commit, 2 files against add-export, from 2 commits, 9 files.');
+  });
+
+  it('says when the work could not be measured against a branch', async () => {
+    render(<BranchChip task={task} />);
+    await openPicker();
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
+    await screen.findByText('Couldn’t measure your work against release.');
+  });
+
+  it('searches branches and task titles, and Enter sets the highlighted branch', async () => {
+    render(<BranchChip task={task} />);
+    await openPicker();
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'hotfix' } });
+    expect(options()).toEqual(['origin/hotfix']);
+    fireEvent.change(input, { target: { value: 'Add exp' } });
+    expect(options()).toEqual([expect.stringMatching(/^add-export/)]);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(db.setTaskBase).toHaveBeenCalledWith(1, 'add-export'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(chip());
+  });
+
+  it('stores a remote-only branch by its name, and Set Base saves', async () => {
+    render(<BranchChip task={task} />);
+    await openPicker();
+    fireEvent.click(screen.getByRole('option', { name: 'origin/hotfix' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Set Base' }));
+    await waitFor(() => expect(db.setTaskBase).toHaveBeenCalledWith(1, 'hotfix'));
+  });
+
+  it('closes on Escape, marking it handled, and on a press outside', async () => {
+    render(
+      <>
+        <BranchChip task={task} />
+        <p>elsewhere</p>
+      </>,
+    );
+    await openPicker();
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => {
+      screen.getByRole('combobox').dispatchEvent(esc);
+    });
+    expect(esc.defaultPrevented).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(chip());
+    await openPicker();
+    fireEvent.pointerDown(screen.getByText('elsewhere'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(db.setTaskBase).not.toHaveBeenCalled();
+  });
+
+  it('opens from "Change Base…" in a ⋯ menu, for its own task only', async () => {
+    render(<BranchChip task={task} />);
+    act(() => requestBasePicker(2));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => requestBasePicker(1));
+    expect(await screen.findByRole('dialog', { name: 'Change Base' })).toBeTruthy();
+  });
+
+  it('keeps Tab inside the popover', async () => {
+    render(<BranchChip task={task} />);
+    await openPicker();
+    const input = screen.getByRole('combobox');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    const set = screen.getByRole('button', { name: 'Set Base' });
+    await waitFor(() => expect(set).toHaveProperty('disabled', false));
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(document.activeElement).toBe(set);
+    fireEvent.keyDown(set, { key: 'Tab' });
+    expect(document.activeElement).toBe(input);
   });
 });

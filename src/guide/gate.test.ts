@@ -11,7 +11,7 @@ import { buildBranchDiff, fileBlockIndex, type BranchDiff } from './blocks';
 import { statReason } from './budget';
 import { edited } from './fixtures';
 import type { LoadedBranchDiff } from './branchDiff';
-import { keepLastRead, resetGuideStoreForTests, reviewedKey, saveGuide, setReviewed } from './store';
+import { keepLastRead, lastReadOf, resetGuideStoreForTests, reviewedKey, saveGuide, setReviewed } from './store';
 import type { Guide } from './validate';
 import {
   currentGate,
@@ -22,6 +22,7 @@ import {
   gateReason,
   gateRowText,
   gatedTask,
+  readBranchForGate,
   resetGateForTests,
   reviewCount,
   setGateReaderForTests,
@@ -188,6 +189,31 @@ describe('the gate from the stores', () => {
     keepLastRead(task.id, loaded(moved));
     // One stays Reviewed (a, b unchanged); Two holds the new block.
     expect(currentGate(task.id)).toEqual({ kind: 'reviewing', reviewed: 1, total: 2 });
+  });
+
+  it('reads again when the base changes mid-read, and keeps only the new base’s read (#487)', async () => {
+    const onMain = diffOf();
+    const onParent = diffOf(20);
+    const asked: string[] = [];
+    const release: Array<() => void> = [];
+    setGateReaderForTests(
+      (_t, base) =>
+        new Promise((resolve) => {
+          asked.push(base);
+          release.push(() => resolve(loaded(base === 'main' ? onMain : onParent)));
+        }),
+    );
+    const first = readBranchForGate(task, 'main');
+    // The same base shares the read in flight...
+    expect(readBranchForGate(task, 'main')).toBe(first);
+    // ...a new one does not.
+    const second = readBranchForGate(task, 'parent');
+    expect(asked).toEqual(['main', 'parent']);
+    release[1]!();
+    expect((await second)?.diff.hash).toBe(onParent.hash);
+    release[0]!();
+    expect(await first).toBeNull();
+    expect(lastReadOf(task.id)?.diff.hash).toBe(onParent.hash);
   });
 
   it('a read that fails reads as not known, never as Create PR', async () => {

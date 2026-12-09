@@ -23,7 +23,6 @@ vi.mock('../ui/editor/diffComments', () => ({
   useDiffComments: () => ({ annotations: null, notice: null, clearNotice: () => {}, bar: null }),
 }));
 vi.mock('../gh/prStore', () => ({ getPrStatus: () => null, usePrStatus: () => null }));
-vi.mock('../git/stackBase', () => ({ detectStackBase: async () => null }));
 vi.mock('../gh/gh', () => ({ gh: async () => null }));
 const opened = vi.hoisted(() => [] as string[]);
 vi.mock('../lib/openUrl', () => ({ openExternal: async (u: string) => void opened.push(u) }));

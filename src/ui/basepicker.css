@@ -1,0 +1,154 @@
+/* The branch chip as a button, and the base popover it opens (#487).
+
+   No new token and no new ground. The chip keeps its --muted text; hovered or
+   open it sits on --panel-hover with --text (14.44 / 13.07), as the "from"
+   pill beside it does. The popover is the New Task branch picker's surface
+   (worktree.css): --panel, the load-bearing --border-strong edge,
+   --shadow-menu. The highlighted row is --panel-raised with an --accent edge;
+   the pointer moves the highlight, so there is no separate hover ground.
+   Measured (light / dark), basePickerContrast.test.ts checks them:
+     on --panel-raised, the worse row ground:
+       --text-strong 16.00 / 14.45   --accent 5.32 / 6.62   --muted 5.89 / 6.50
+     on --panel: --text 16.60 / 14.63, --faint (group labels) 5.94 / 6.02,
+       --danger (a failed save) 6.98 / 8.37
+     on --panel-inset (the field): --text 17.02 / 15.45, --faint 6.09 / 6.36
+   No tints, no opacity. Sizes are the app's --fs tiers, a step above the HIG. */
+
+button.main-ident-chip {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+/* The bar's 12px before the chip, less the padding the chip now has. */
+.main-ident > button.main-ident-chip { margin-left: 6px; }
+button.main-ident-chip:hover,
+button.main-ident-chip[aria-expanded='true'] { background: var(--panel-hover); color: var(--text); }
+
+.bp-pop {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-menu);
+  overflow: hidden;
+  font-size: var(--fs-md);
+  user-select: none;
+}
+
+.bp-now {
+  padding: 12px 14px;
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  border-bottom: 1px solid var(--border);
+}
+.bp-para { margin: 0; }
+.bp-mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-strong);
+  user-select: text;
+}
+.bp-actions { margin-top: 10px; display: flex; gap: 8px; }
+/* The PR's note has nothing under it: no hairline. */
+.bp-now:last-child { border-bottom: none; }
+
+.bp-search {
+  display: block;
+  margin: 10px 14px 6px;
+  width: calc(100% - 28px);
+  padding: 6px 10px;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-md);
+  background-color: var(--panel-inset);
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius);
+  user-select: text;
+}
+.bp-search:focus {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.bp-search::placeholder { color: var(--faint); }
+
+.bp-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 340px;
+  overflow-y: auto;
+  padding-bottom: 4px;
+}
+
+.bp-group {
+  padding: 8px 14px 3px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--faint);
+}
+
+.bp-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 5px 14px 5px 12px;
+  border-left: 2px solid transparent;
+  color: var(--text);
+}
+.bp-row[aria-selected='true'] {
+  color: var(--text-strong);
+  background: var(--panel-raised);
+  border-left-color: var(--accent);
+}
+.bp-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bp-hit {
+  background: none;
+  color: var(--accent);
+  font-weight: 700;
+}
+.bp-note {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bp-status {
+  padding: 6px 14px 10px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.bp-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+.bp-preview {
+  flex: 1 1 200px;
+  min-height: 1.4em;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--muted);
+}
+.bp-preview[data-tone='error'] { color: var(--danger); }

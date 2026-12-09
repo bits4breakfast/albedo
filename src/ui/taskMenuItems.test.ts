@@ -34,8 +34,8 @@ const facts = (over: Partial<TaskMenuFacts> = {}): TaskMenuFacts => ({
 const pr = (state: PrStatus['state']): PrStatus =>
   ({ number: 1, url: 'u', title: 'p', state, headRefName: 'b', baseRefName: 'main', headSha: '', mergedAt: null, review: null, checks: { kind: 'none' }, lines: [] }) as PrStatus;
 
-/** Every action but Create PR without Review… (#464) and the pins (#469), which have tests of their own. */
-function allActions(): Required<Omit<TaskActions, 'createPrUnreviewed' | 'pin' | 'pinMove'>> {
+/** Every action but Create PR without Review… (#464), the pins (#469) and Change Base… (#487), which have tests of their own. */
+function allActions(): Required<Omit<TaskActions, 'createPrUnreviewed' | 'pin' | 'pinMove' | 'changeBase'>> {
   return {
     remind: vi.fn(),
     guide: vi.fn(),
@@ -106,6 +106,26 @@ describe('taskMenuItems', () => {
     expect(ids(taskMenuItems(chat, facts({ prUnreviewed: true }), all))).not.toContain('create-pr-unreviewed');
     const review = task({ reviewUrl: 'https://github.com/acme/relay/pull/9' });
     expect(ids(taskMenuItems(review, facts({ prUnreviewed: true }), all))).not.toContain('create-pr-unreviewed');
+  });
+
+  it('offers Change Base… before Move, never on a chat, a review task or no branch (#487)', () => {
+    const changeBase = vi.fn();
+    const all = { ...allActions(), changeBase };
+    const items = taskMenuItems(task(), facts(), all, () => {});
+    expect(shape(items)).toContain('/ copy-path change-base move /');
+    const item = byId(items, 'change-base')!;
+    expect(item.label).toBe('Change Base…');
+    expect(item.title).toMatch(/measured against and merges into/);
+    item.onSelect?.();
+    expect(changeBase).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }));
+    // With a PR it still opens the chip's popover, which says where to change it.
+    const withPr = byId(taskMenuItems(task(), facts({ pr: pr('open') }), all), 'change-base')!;
+    expect(withPr.title).toBe('The pull request merges into main; its base is changed on GitHub');
+    expect(ids(taskMenuItems(task({ kind: 'chat', branch: '' }), facts(), all))).not.toContain('change-base');
+    expect(ids(taskMenuItems(task({ reviewUrl: 'https://github.com/acme/relay/pull/9' }), facts(), all))).not.toContain('change-base');
+    expect(ids(taskMenuItems(task({ branch: '' }), facts(), all))).not.toContain('change-base');
+    expect(ids(taskMenuItems(task({ status: 'archived' }), facts(), all))).not.toContain('change-base');
+    expect(ids(taskMenuItems(task(), facts(), allActions()))).not.toContain('change-base');
   });
 
   it('offers no Review Guide and no Move for a chat', () => {

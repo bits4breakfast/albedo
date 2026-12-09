@@ -30,7 +30,6 @@ vi.mock('../gh/prStore', () => ({
   getPrStatus: () => prs.answer,
   usePrStatus: () => prs.answer ?? null,
 }));
-vi.mock('../git/stackBase', () => ({ detectStackBase: async () => null }));
 vi.mock('../ui/editor/diffComments', () => ({
   useDiffComments: () => ({ annotations: null, notice: null, clearNotice: () => {}, bar: null }),
 }));
@@ -68,11 +67,20 @@ describe('the guide’s base (#237)', () => {
     expect(reads.bases).not.toContain('feature-a');
   });
 
+  it('reads again against a base picked for a task with no PR, and names it (#487)', async () => {
+    prs.answer = null;
+    const { rerender } = render(<GuidePane task={task} active />);
+    expect(await screen.findByText(/against feature-a, committed and uncommitted/)).toBeTruthy();
+    rerender(<GuidePane task={{ ...task, baseBranch: 'feature-0' }} active />);
+    await waitFor(() => expect(reads.bases).toEqual(['feature-a', 'feature-0']));
+    expect(await screen.findByText(/against feature-0, committed and uncommitted/)).toBeTruthy();
+  });
+
   it('says it cannot find the base, instead of offering a guide of nothing', async () => {
     reads.fromMergeBase = false;
     render(<GuidePane task={task} active />);
     expect(await screen.findByText(/Can’t find the base branch/)).toBeTruthy();
-    expect(document.body.textContent).toContain('the task was cut from feature-a');
+    expect(document.body.textContent).toContain('the task’s own base is feature-a');
     expect(screen.getByRole('button', { name: 'Try Again' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Write/ })).toBeNull();
   });

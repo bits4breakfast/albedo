@@ -15,7 +15,6 @@ import { parsePrUrl, type PrRef } from '../git/reviewCheckout';
 import { git, gitOk, taskBase } from '../git/worktree';
 import { gh } from '../gh/gh';
 import { getPrStatus } from '../gh/prStore';
-import { detectStackBase } from '../git/stackBase';
 import { measuredBase } from './mergeTarget';
 import { parseDiffRanges, type DiffRanges, type GithubDraft, type SubmitIo } from '../gh/reviewSubmit';
 import { draftRemovalsOf, onDraftRemovals, type DraftRemoval } from '../capture/draftRemovals';
@@ -33,14 +32,12 @@ export function reviewPr(task: Pick<Task, 'reviewUrl'> | null | undefined): PrRe
 
 /**
  * What a review task is measured against (#237): `measuredBase`'s order --
- * the PR's base when gh has one, then a stack parent, then the stored base
- * -- as the Guide and the Files pane measure it, so a card and the Guide
- * never disagree about what is in the diff.
+ * the PR's base when gh has one, else the stored base -- as the Guide and the
+ * Files pane measure it, so a card and the Guide never disagree about what is
+ * in the diff.
  */
 export async function reviewBase(task: ReviewTask): Promise<string> {
-  const pr = getPrStatus(task.id) ?? null;
-  const stack = task.branch ? await detectStackBase(task.worktreePath, task.branch, task.baseBranch).catch(() => null) : null;
-  return measuredBase({ kind: task.kind, branch: task.branch, baseBranch: task.baseBranch }, pr, stack);
+  return measuredBase({ kind: task.kind, branch: task.branch, baseBranch: task.baseBranch }, getPrStatus(task.id) ?? null);
 }
 
 /**
@@ -60,8 +57,9 @@ export async function prDiffRanges(task: ReviewTask): Promise<DiffRanges | null>
 const RANGES_TTL_MS = 30_000;
 const rangesCache = new Map<string, { at: number; p: Promise<DiffRanges | null> }>();
 
+/** Keyed by the base it measures against, so a base that moves is never served the old one's ranges. */
 function rangesKey(task: ReviewTask): string {
-  return `${task.id}\n${task.worktreePath}\n${task.baseBranch}`;
+  return `${task.id}\n${task.worktreePath}\n${task.baseBranch}\n${getPrStatus(task.id)?.baseRefName ?? ''}`;
 }
 
 function cachedRanges(task: ReviewTask): Promise<DiffRanges | null> {

@@ -168,7 +168,8 @@ const defaultCounter: Counter = async (worktreePath, from) => {
 };
 let counter: Counter = defaultCounter;
 
-const reading = new Map<number, Promise<LoadedBranchDiff | null>>();
+/** The read in flight per task, and the base it reads against. */
+const reading = new Map<number, { base: string; p: Promise<LoadedBranchDiff | null> }>();
 const readAt = new Map<number, number>();
 /** `${taskId}:${guide.head}:${hash}` -> commits since, null when git could not say. */
 const since = new Map<string, number | null>();
@@ -203,10 +204,13 @@ export function gatedTask(task: Pick<Task, 'kind' | 'reviewUrl' | 'branch' | 'ba
  */
 export function readBranchForGate(task: GateTask, base: string): Promise<LoadedBranchDiff | null> {
   const running = reading.get(task.id);
-  if (running) return running;
+  // Shared only by a reader asking about the same base: a base just changed
+  // (#487) is read again, and the read for the old one is not kept.
+  if (running && running.base === base) return running.p;
   readAt.set(task.id, Date.now());
-  const p = reader(task, base)
+  const p: Promise<LoadedBranchDiff | null> = reader(task, base)
     .then((data) => {
+      if (reading.get(task.id)?.p !== p) return null;
       keepLastRead(task.id, data);
       return data;
     })
@@ -215,10 +219,10 @@ export function readBranchForGate(task: GateTask, base: string): Promise<LoadedB
       return null;
     })
     .finally(() => {
-      reading.delete(task.id);
+      if (reading.get(task.id)?.p === p) reading.delete(task.id);
       emit();
     });
-  reading.set(task.id, p);
+  reading.set(task.id, { base, p });
   return p;
 }
 
@@ -446,17 +450,18 @@ const listAsked = new Set<string>();
 export function useGateReads(tasks: GateTask[]): void {
   const ref = useRef(tasks);
   ref.current = tasks;
+  // The base is in the key (#487): a base changed while the task rests is read again.
   const wanted = tasks.flatMap((t) => {
     if (!gatedTask(t) || t.status !== 'idle' || forTests) return [];
     const guide = loadGuide(t.id);
-    return guide ? [`${t.id}:${t.lastActivityAt ?? ''}:${guide.writtenAt}`] : [];
+    return guide ? [`${t.id}:${t.lastActivityAt ?? ''}:${guide.writtenAt}:${t.baseBranch}`] : [];
   });
   const key = wanted.join(',');
   useEffect(() => {
     for (const t of ref.current) {
       const guide = gatedTask(t) && t.status === 'idle' ? loadGuide(t.id) : null;
       if (!guide) continue;
-      const k = `${t.id}:${t.lastActivityAt ?? ''}:${guide.writtenAt}`;
+      const k = `${t.id}:${t.lastActivityAt ?? ''}:${guide.writtenAt}:${t.baseBranch}`;
       if (listAsked.has(k)) continue;
       listAsked.add(k);
       const task = t;

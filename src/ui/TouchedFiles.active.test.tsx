@@ -17,7 +17,6 @@ vi.mock('./persisted', async (importActual) => ({
   writePersisted: () => {},
 }));
 vi.mock('../gh/prStore', () => ({ getPrStatus: () => null, usePrStatus: () => null }));
-vi.mock('../git/stackBase', () => ({ detectStackBase: async () => null }));
 const loads = vi.hoisted(() => ({ changeSet: 0, touched: 0 }));
 vi.mock('../db/touched', async (importActual) => ({
   ...(await importActual<typeof import('../db/touched')>()),

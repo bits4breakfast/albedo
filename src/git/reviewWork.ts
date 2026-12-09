@@ -54,8 +54,8 @@ export function workFrom(commits: number | null, dirty: boolean | null): boolean
 
 async function gitProbe(task: WorkTask): Promise<boolean | null> {
   const [commits, dirty] = await Promise.all([
-    // Against the PR's base when there is one, like the Create PR count and
-    // the Files pane (#237); the stack check is a header's, not a probe's.
+    // Against the PR's base when there is one, else the task's own, like the
+    // Create PR count and the Files pane (#237, #487).
     task.branch
       ? commitsOnBranch(task.repoPath, measuredBase(task, getPrStatus(task.id) ?? null), task.branch)
       : Promise.resolve(null),
