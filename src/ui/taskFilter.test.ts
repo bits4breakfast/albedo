@@ -57,6 +57,11 @@ describe('the task filter (#493)', () => {
     const e = excerpt(text, at);
     expect(e.text.startsWith('…')).toBe(true);
     expect(e.text.slice(e.range[0], e.range[1])).toBe('webhook');
+    // Never half an emoji: the line starts before the pair, not inside it.
+    const emoji = 'Release notes 🚀 for the queue rework and the webhook retry';
+    const cut = excerpt(emoji, findIn(emoji, 'webhook')!, 30, 31);
+    expect(cut.text.startsWith('…🚀')).toBe(true);
+    expect(cut.text.slice(cut.range[0], cut.range[1])).toBe('webhook');
     expect(excerpt('short webhook', findIn('short webhook', 'webhook')!)).toEqual({ text: 'short webhook', range: [6, 13] });
   });
 });

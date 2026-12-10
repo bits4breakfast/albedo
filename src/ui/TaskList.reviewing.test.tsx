@@ -355,6 +355,20 @@ describe('the filter in Reviewing (#493)', () => {
     expect(field()!.value).toBe('412');
   });
 
+  it('while GitHub is still being asked, says only that: no "No task matches", no count', async () => {
+    store.setReviewFetcherForTests(() => new Promise(() => {}), () => NOW);
+    data.set(KEYS.taskListTab, 'reviewing');
+    render(list(null));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.keyDown(document.body, { key: 'f', code: 'KeyF', metaKey: true });
+    type('412');
+    expect(screen.getByText('Asking GitHub…')).toBeTruthy();
+    expect(screen.queryByText(/No task matches/)).toBeNull();
+    expect(document.querySelector('.task-filter [role="status"]')!.textContent).toBe('');
+  });
+
   it('matches a review task’s branch, and says so; with nothing, says that', async () => {
     await renderList();
     fireEvent.click(tab(/Reviewing/));

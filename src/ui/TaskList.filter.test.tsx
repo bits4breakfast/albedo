@@ -196,6 +196,24 @@ describe('opening the filter (#493)', () => {
     expect(document.activeElement).toBe(field());
   });
 
+  it('is off on the rail, which shows every task: ⌘1–9 and ⌘] walk the whole list', () => {
+    const onSelect = vi.fn();
+    const props = { tasks, selectedId: null, onSelect, onNew: () => {}, onCollapsedChange: () => {} };
+    const r = render(<TaskList {...props} collapsed={false} />);
+    const full = rowIds();
+    cmdF();
+    type('27');
+    expect(rowIds()).not.toEqual(full);
+    r.rerender(<TaskList {...props} collapsed />);
+    fireEvent.keyDown(document.body, { key: '1', metaKey: true });
+    fireEvent.keyDown(document.body, { key: '5', metaKey: true });
+    expect(onSelect.mock.calls.map((c) => c[0])).toEqual([full[0], full[4]]);
+    // Expanded again, the text is still there and filters again.
+    r.rerender(<TaskList {...props} collapsed={false} />);
+    expect(field()!.value).toBe('27');
+    expect(rowIds().sort()).toEqual([1, 2, 6]);
+  });
+
   it('is not kept: nothing is stored, and a new list starts closed', () => {
     setup();
     cmdF();
@@ -316,6 +334,25 @@ describe('keys in the field (#493)', () => {
       expect(document.activeElement).toBe(listRoot());
       expect(screen.getByRole('tablist')).toBeTruthy();
       // The editor closes its file on a window Esc: these never got there.
+      expect(heard).toEqual([]);
+    } finally {
+      window.removeEventListener('keydown', onWindow);
+    }
+  });
+
+  it('an Esc that ends a composition, or with Shift, does nothing to the field and never reaches the window', () => {
+    setup();
+    const heard: string[] = [];
+    const onWindow = (e: KeyboardEvent) => void (e.key === 'Escape' && heard.push(e.key));
+    window.addEventListener('keydown', onWindow);
+    try {
+      cmdF();
+      type('27');
+      key('Escape', { isComposing: true });
+      key('Escape', { keyCode: 229 });
+      expect(field()!.value).toBe('27');
+      expect(key('Escape', { shiftKey: true })).toBe(false); // handled: full screen stays
+      expect(field()!.value).toBe('27');
       expect(heard).toEqual([]);
     } finally {
       window.removeEventListener('keydown', onWindow);

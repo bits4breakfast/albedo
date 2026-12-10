@@ -91,7 +91,10 @@ export function hitsIn(range: Range | null, from: number, to: number): number[] 
  */
 export function excerpt(text: string, range: Range, after = 30, lead = 16): { text: string; range: Range } {
   if (range[0] <= after) return { text, range };
-  const from = range[0] - lead;
+  let from = range[0] - lead;
+  // Never inside a surrogate pair: an emoji cut in half draws as a box.
+  const unit = text.charCodeAt(from);
+  if (unit >= 0xdc00 && unit <= 0xdfff) from -= 1;
   return { text: `…${text.slice(from)}`, range: [range[0] - from + 1, range[1] - from + 1] };
 }
 

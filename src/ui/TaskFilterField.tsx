@@ -62,8 +62,13 @@ export function TaskFilterField({
   inputRef,
 }: TaskFilterFieldProps) {
   const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    // An input method's keys are its own until it commits.
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    // An input method's keys are its own until it commits -- and the field's:
+    // stopped first, or an Esc that cancels a composition would reach the
+    // window and the editor's Esc there would close its file.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) {
+      e.stopPropagation();
+      return;
+    }
     const none = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
     // ⌃N / ⌃P read from `key`: Control changes no letter on macOS. Stopped,
     // or the window's Ctrl+N (mod+n) would open New Task.
@@ -78,6 +83,14 @@ export function TaskFilterField({
       e.preventDefault();
       e.stopPropagation();
       act();
+      return;
+    }
+    // Esc with a modifier does nothing here, and goes no further: handled,
+    // so full screen stays (#267), and stopped, so the editor's window Esc
+    // does not close its file.
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
       return;
     }
     if (!(e.metaKey || e.ctrlKey || e.key === 'Tab')) e.stopPropagation();

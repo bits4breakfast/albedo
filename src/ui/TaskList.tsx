@@ -464,14 +464,16 @@ export default function TaskList({
   const filtering = query !== '';
   // Building's matches; on Reviewing, Building (and ⌘1–9, which walks it) is whole.
   const found = useMemo(() => {
-    if (!filtering || tab !== 'building') return null;
+    // Collapsed to the rail, which shows every group, the filter is off: ⌘1–9
+    // and the steps walk the whole list, as the rail draws it.
+    if (!filtering || tab !== 'building' || collapsed) return null;
     const out = new Map<number, FilterMatch>();
     for (const task of tasks) {
       const hit = matchFields(taskFields(task), query);
       if (hit) out.set(task.id, hit);
     }
     return out;
-  }, [tasks, query, filtering, tab]);
+  }, [tasks, query, filtering, tab, collapsed]);
   /** What the list draws: every group, or, while filtering, the matches, and only groups left with one. */
   const sections = useMemo(
     () =>
@@ -603,7 +605,9 @@ export default function TaskList({
    */
   // Not memoised: the Reviewing groups are rebuilt on every render.
   const reviewMatches = (() => {
-    if (!filtering || tab !== 'reviewing') return null;
+    // Not before the list is read: "Asking GitHub…" says it all, with no
+    // "No task matches" or "0 of 0" beside it.
+    if (!filtering || tab !== 'reviewing' || reviewState.kind !== 'ready') return null;
     const all = reviewEntries(reviewGroupsNow, reviewTasks, reviewState);
     const matches = new Map<string, FilterMatch>();
     for (const entry of all) {
@@ -918,7 +922,7 @@ export default function TaskList({
             count={
               filtering
                 ? tab === 'reviewing'
-                  ? { shown: reviewMatches?.matches.size ?? 0, total: reviewMatches?.total ?? 0 }
+                  ? reviewMatches && { shown: reviewMatches.matches.size, total: reviewMatches.total }
                   : { shown: ordered.length, total: allCount }
                 : null
             }

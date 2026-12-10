@@ -576,6 +576,13 @@
   white-space: nowrap;
 }
 .task-found { grid-row: 3; }
+/* Its own text never sizes the grid (#494 review): nowrap content spanning
+   every column counts its full width in the min-content of column 1, which
+   a keyed row sizes to (minmax(min-content, 1fr)), so a long branch pushed
+   the age off the row and squeezed the marks to nothing. Zero wide, then
+   stretched to the row: it takes the row's width and gives it none. */
+.task-found,
+.review-found { width: 0; min-width: 100%; }
 .task-found[data-field='branch'] .task-found-text,
 .review-found[data-field='branch'] .task-found-text { font-family: var(--font-mono); }
 
