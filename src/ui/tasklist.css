@@ -9,13 +9,21 @@
   flex: 0 0 calc(var(--tab-h) + 2px);
   display: flex;
   align-items: center;
-  gap: 8px;
+  /* A 4px gap, 24px buttons, and tabs of 8px either side with 4px between
+     label and count (#493): the tabs, Filter, New Task and Collapse fit at
+     the sidebar's 300px minimum with both labels whole up to two-digit
+     counts ("Building 13 · Reviewing 12": 194.9px of a 200px track,
+     measured in Chrome). A three-digit count shrinks the labels to "…" as
+     before (#306). */
+  gap: 4px;
   padding: 0 8px;
 }
+.tasklist-head > .icon-btn { width: 24px; height: 24px; }
 
 /* Building | Reviewing (#287). A .seg, as the pane switchers are; tabs, so
    the selected one is aria-selected rather than aria-pressed.
-   Each tab is exactly its label and count plus 12px either side: a grid of
+   Each tab is exactly its label and count plus 8px either side (12px until
+   #493 made room for Filter): a grid of
    max-content columns, and buttons that never shrink. The first version let
    the buttons shrink (flex 0 1 auto, min-width 0) and WebKit sized them
    short, clipping the right padding away, so the selected pill sat off
@@ -34,9 +42,9 @@
 .tasklist-head .tasklist-tabs button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
-  padding: 0 12px;
+  padding: 0 8px;
   white-space: nowrap;
 }
 /* The label gives way, never the count or the padding (#306). */

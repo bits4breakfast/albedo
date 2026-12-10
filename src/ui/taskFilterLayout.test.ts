@@ -4,7 +4,7 @@
  * leads with an issue key the first column is `minmax(min-content, 1fr)`,
  * so its full text width would become the title column's floor and push the
  * age and the marks off the row (caught in review of #494, measured in
- * Chrome at 336px). jsdom does no layout, so this reads the rule that
+ * Chrome). jsdom does no layout, so this reads the rule that
  * prevents it: zero wide, stretched to the row by `min-width: 100%`.
  */
 import { readFileSync } from 'node:fs';

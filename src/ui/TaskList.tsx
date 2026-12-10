@@ -945,8 +945,8 @@ export default function TaskList({
             project is named by its tab in the title bar, or, with one
             project, by the title bar's Projects; this row has no room for a
             third label. Each tab counts its list: Building its live tasks,
-            Reviewing what waits on you. Both fit whole at the sidebar's 336px
-            minimum (#306, #493); past that -- a three-digit count, a larger text
+            Reviewing what waits on you. Both fit whole at the sidebar's 300px
+            minimum (#306), beside Filter too (#493); past that -- a three-digit count, a larger text
             size -- they shrink together and their labels end in "…", never
             cut at the track's edge. The full name is in the tooltip. */}
         <div className="seg tasklist-tabs" role="tablist" aria-label="Task list">
