@@ -35,15 +35,18 @@ export interface RailCircle {
   groups: readonly GroupKey[];
 }
 
-/** One circle per colour (#278), in the list's order. Archived has none. */
+/**
+ * One circle per colour (#278), in the list's order (`GROUP_ORDER`, so
+ * Approved right after Pinned, #495). Archived has none.
+ */
 export const RAIL_CIRCLES: readonly RailCircle[] = [
   { key: 'blocked', title: GROUP_TITLE.blocked, hue: GROUP_HUE.blocked, groups: ['blocked'] },
   { key: 'errored', title: GROUP_TITLE.errored, hue: GROUP_HUE.errored, groups: ['errored'] },
   { key: 'pinned', title: GROUP_TITLE.pinned, hue: GROUP_HUE.pinned, groups: ['pinned'] },
+  { key: 'approved', title: GROUP_TITLE.approved, hue: GROUP_HUE.approved, groups: ['approved'] },
   { key: 'active', title: GROUP_TITLE.active, hue: GROUP_HUE.active, groups: ['active'] },
   { key: 'yours', title: 'Your Review', hue: GROUP_HUE.review, groups: ['review', 'mine'] },
   { key: 'team', title: 'Team Review', hue: GROUP_HUE.team, groups: ['team', 'awaiting'] },
-  { key: 'approved', title: GROUP_TITLE.approved, hue: GROUP_HUE.approved, groups: ['approved'] },
   { key: 'quiet', title: GROUP_TITLE.quiet, hue: GROUP_HUE.quiet, groups: ['quiet'] },
   { key: 'done', title: GROUP_TITLE.done, hue: GROUP_HUE.done, groups: ['done'] },
 ];

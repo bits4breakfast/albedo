@@ -10,7 +10,9 @@
  * it in the Review Guide (`guide/store.ts`). No new channel, and nothing read
  * from the terminal.
  *
- * Highest first; the first that holds decides (#278):
+ * Which group a task is in, highest first; the first that holds decides
+ * (#278). This is the precedence order, not the order the list draws the
+ * groups in -- that is `GROUP_ORDER`, below:
  *
  *   Archived
  *   Needs You        blocked
@@ -42,6 +44,17 @@
  * table gives is still its state: the Pinned row says it in words
  * (`STATE_WORD`).
  *
+ * The list draws the groups in another order (#495), `GROUP_ORDER`:
+ *
+ *   Needs You · Stopped on an Error · Pinned · Approved · Running ·
+ *   Ready to Review · My Review · In Review · Awaiting Review · Idle ·
+ *   Done · Archived
+ *
+ * Approved is drawn right after Pinned, though it decides below Running and
+ * Ready to Review: an approved PR is ready to merge, the next thing to act
+ * on, and near the bottom it was easy to miss. The rail's circles
+ * (TaskRail.tsx) and the ⌘1–9 / ⌘[ ⌘] walk follow the drawn order.
+ *
  * "Open" is open and not a draft: once a PR is up for review, GitHub's state
  * decides, whatever the guide marks say. A chat has no branch and no PR, so
  * it never reaches the PR or review groups. My Review waits for gh's first
@@ -70,16 +83,17 @@ export type GroupKey =
   | 'done'
   | 'archived';
 
+/** The order the list draws its groups in (#495): not the precedence above. */
 export const GROUP_ORDER: readonly GroupKey[] = [
   'blocked',
   'errored',
   'pinned',
+  'approved',
   'active',
   'review',
   'mine',
   'team',
   'awaiting',
-  'approved',
   'quiet',
   'done',
   'archived',

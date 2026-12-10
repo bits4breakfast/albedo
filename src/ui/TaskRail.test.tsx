@@ -33,6 +33,8 @@ Element.prototype.scrollIntoView = () => {};
 
 const { default: TaskList } = await import('./TaskList');
 const { setWorkProbeForTests } = await import('../git/reviewWork');
+const { RAIL_CIRCLES } = await import('./TaskRail');
+const { GROUP_ORDER } = await import('./taskGroups');
 
 beforeEach(() => {
   prs.clear();
@@ -372,10 +374,11 @@ describe('the merged circles (#278)', () => {
     await startReview(4);
     expect(circles().map((c) => [c.dataset.group, c.dataset.hue, c.textContent])).toEqual([
       ['blocked', 'blocked', '1'],
+      // Right after Pinned (none here), before Running (#495).
+      ['approved', 'approved', '1'],
       ['active', 'running', '1'],
       ['yours', 'review', '2'],
       ['team', 'team', '3'],
-      ['approved', 'approved', '1'],
       ['quiet', 'idle', '2'],
       ['done', 'done', '1'],
     ]);
@@ -384,6 +387,23 @@ describe('the merged circles (#278)', () => {
     expect(yours.title).toBe('Your Review: Ready to Review 1, My Review 1');
     expect(circle(/^Team Review/).getAttribute('aria-label')).toBe('Team Review: In Review 2, Awaiting Review 1');
     expect(circle(/^Approved/).getAttribute('aria-label')).toBe('Approved, 1 task');
+  });
+
+  it('⌘2 and ⌘] walk to Approved right after Needs You, as the circles are drawn (#495)', async () => {
+    setPrs();
+    const onSelect = vi.fn();
+    render(<TaskList tasks={team} {...props} selectedId={1} onSelect={onSelect} />);
+    await startReview(4);
+    fireEvent.keyDown(window, { key: '2', code: 'Digit2', metaKey: true });
+    expect(onSelect).toHaveBeenLastCalledWith(14);
+    fireEvent.keyDown(window, { key: ']', code: 'BracketRight', metaKey: true });
+    expect(onSelect).toHaveBeenLastCalledWith(14);
+  });
+
+  it('RAIL_CIRCLES keeps the list\'s order, Approved right after Pinned (#495)', () => {
+    const drawn = RAIL_CIRCLES.flatMap((c) => c.groups);
+    expect(drawn).toEqual(GROUP_ORDER.filter((k) => drawn.includes(k)));
+    expect(RAIL_CIRCLES.map((c) => c.key).slice(0, 5)).toEqual(['blocked', 'errored', 'pinned', 'approved', 'active']);
   });
 
   it('its popover lists the tasks under the two groups’ names, In Review rows with their chip', () => {
