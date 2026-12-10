@@ -377,9 +377,19 @@ describe('failing checks (#278)', () => {
 describe('the groups (#278)', () => {
   it('in the order decided', () => {
     expect(GROUP_ORDER.map((k) => GROUP_TITLE[k])).toEqual([
-      'Needs You', 'Stopped on an Error', 'Pinned', 'Running', 'Ready to Review', 'My Review', 'In Review', 'Awaiting Review', 'Approved', 'Idle', 'Done',
+      'Needs You', 'Stopped on an Error', 'Pinned', 'Approved', 'Running', 'Ready to Review', 'My Review', 'In Review', 'Awaiting Review', 'Idle', 'Done',
       'Archived',
     ]);
+  });
+
+  it('draws Approved right after Pinned, before Running (#495): ready to merge is the next thing to do', () => {
+    expect(GROUP_ORDER.indexOf('approved')).toBe(GROUP_ORDER.indexOf('pinned') + 1);
+    expect(GROUP_ORDER.indexOf('active')).toBe(GROUP_ORDER.indexOf('approved') + 1);
+    // Only the drawing order moved: which group a task is in did not. Running
+    // still outranks an approved PR, and so does a new finish to review.
+    const approvedPr = facts({ pr: pr('open', null, { review: 'approved' }) });
+    expect(groupOf(task({ status: 'running' }), approvedPr)).toBe('active');
+    expect(groupOf(task(), { ...approvedPr, finishedAt: 2_000 })).toBe('review');
   });
 
   it('each stage has its colour; the review pairs share one', () => {

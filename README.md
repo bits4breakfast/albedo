@@ -178,12 +178,14 @@ The task list groups tasks by what they need from you, most urgent first:
 | Group | A task is here when |
 | --- | --- |
 | **Needs You** | It is waiting on a prompt, or its pull request's checks failed |
+| **Stopped on an Error** | Its last turn stopped on an API error |
+| **Pinned** | You pinned it, in the order you chose, unless it is in one of the two groups above; the row says its state |
+| **Approved** | Its pull request is approved, and Claude is not working on it or waiting on you to look |
 | **Running** | Claude is working |
 | **Ready to Review** | A turn finished since you last opened it, with commits, changes or an open pull request on its branch |
 | **My Review** | You have started ticking files Reviewed in its Review Guide, and no pull request is up for review |
-| **Awaiting Review** | Its pull request is open, with no review yet |
 | **In Review** | Its pull request has changes requested or review threads; the row shows how many threads are unresolved |
-| **Approved** | Its pull request is approved |
+| **Awaiting Review** | Its pull request is open, with no review yet |
 | **Idle** | Anything else that is still live |
 | **Done** | Marked done, or its pull request merged |
 

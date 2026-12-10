@@ -1,8 +1,8 @@
 /**
  * @vitest-environment jsdom
  *
- * The task list's groups (#90, #278): Needs You, Running, Ready to Review,
- * My Review, In Review, Awaiting Review, Approved, Idle, Done -- rendered, in
+ * The task list's groups (#90, #278, #495): Needs You, Approved, Running,
+ * Ready to Review, My Review, In Review, Awaiting Review, Idle, Done -- rendered, in
  * order, each header with its icon, rows without one -- and Mark as Done /
  * Not Done in the row menu, where a person reaches them.
  */
@@ -265,11 +265,12 @@ describe('the PR groups (#278), rendered', () => {
     const { container } = await renderPrs();
     expect(groups(container)).toEqual([
       ['Needs You', ['17']],
+      // Ready to merge, the next thing to act on: right after Needs You (#495).
+      ['Approved', ['16', '15']],
       // A draft is not up for review: your own review and its checks are next (#464).
       ['My Review', ['18']],
       ['In Review', ['19', '14', '13', '12']],
       ['Awaiting Review', ['11']],
-      ['Approved', ['16', '15']],
     ]);
     expect(container.querySelector('[data-task-id="18"] .task-gate')?.textContent).toBe('draft PR');
   });
