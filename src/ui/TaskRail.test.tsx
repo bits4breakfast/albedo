@@ -396,8 +396,11 @@ describe('the merged circles (#278)', () => {
     await startReview(4);
     fireEvent.keyDown(window, { key: '2', code: 'Digit2', metaKey: true });
     expect(onSelect).toHaveBeenLastCalledWith(14);
+    // From Needs You (selected), one step on is Approved.
+    onSelect.mockClear();
     fireEvent.keyDown(window, { key: ']', code: 'BracketRight', metaKey: true });
-    expect(onSelect).toHaveBeenLastCalledWith(14);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith(14);
   });
 
   it('RAIL_CIRCLES keeps the list\'s order, Approved right after Pinned (#495)', () => {
