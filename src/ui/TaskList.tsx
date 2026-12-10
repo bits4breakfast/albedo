@@ -17,6 +17,18 @@ import type { ContextUsage } from '../capture';
 import type { TaskSignals } from './useTasks';
 import type { AttentionKind } from './attention';
 import { TASK_ARROW_TERMS, useShortcuts } from './shortcuts';
+import { modalOpen } from './focusAreas';
+import { FilterIcon, FoundLine, Marked, TaskFilterField } from './TaskFilterField';
+import {
+  filterQuery,
+  matchFields,
+  rowDomId,
+  taskFields,
+  taskIdOf,
+  taskKey,
+  type FilterMatch,
+  type Range,
+} from './taskFilter';
 import { MenuItemButtons } from './OverflowMenu';
 import { taskMenuItems, type TaskActions } from './taskMenuItems';
 import { useTaskMenuFacts } from './useTaskMenuFacts';
@@ -57,7 +69,7 @@ import TaskTitleEdit from './TaskTitleEdit';
 import TaskRail, { ChevronGlyph, type RailRow } from './TaskRail';
 import GroupPie from './GroupPie';
 import { API_ERROR_LABEL, TryAgainButton } from './TryAgain';
-import ReviewList from './ReviewList';
+import ReviewList, { reviewEntries } from './ReviewList';
 import ProposedGroup from './ProposedGroup';
 import type { SessionRequest } from './requestQueue';
 import { useReviewStarts } from './reviewStarts';
@@ -398,7 +410,7 @@ export default function TaskList({
    * Each task's group, and the state that group stands for: the same but in
    * Pinned (#469), whose rows say their state in words.
    */
-  const { sections, stateOf } = useMemo(() => {
+  const { sections: allSections, stateOf } = useMemo(() => {
     const none: GroupFacts = { finishedAt: null, pr: undefined, work: undefined };
     const factsOf = (t: Task) => facts.get(t.id) ?? none;
     const buckets = new Map<GroupKey, Task[]>();
@@ -433,7 +445,49 @@ export default function TaskList({
   const gateFor = (task: Task, group: GroupKey): string | null =>
     metaGroupOf(task, group) === 'mine' ? mineGate(task) : null;
 
-  /** Render order — the order arrow keys and ⌘1..9 walk. */
+  /*
+   * The filter (#493). Open or closed, and its text, live here and nowhere
+   * else: never stored, so a restart starts without one. It filters while it
+   * has text, in the tab shown; every row it hides is still a task, so the
+   * rail, Pinned's order and the counts it feeds read the whole list.
+   */
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterText, setFilterText] = useState('');
+  /** The row ↑ / ↓ moved to; null for the first match. */
+  const [filterPick, setFilterPick] = useState<string | null>(null);
+  const filterRef = useRef<HTMLInputElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  /** The field is to take focus once it is on screen (after an expand, too). */
+  const filterWantsFocus = useRef(false);
+  const [, setFocusTick] = useState(0);
+  const query = filterOpen ? filterQuery(filterText) : '';
+  const filtering = query !== '';
+  // Building's matches; on Reviewing, Building (and ⌘1–9, which walks it) is whole.
+  const found = useMemo(() => {
+    // Collapsed to the rail, which shows every group, the filter is off: ⌘1–9
+    // and the steps walk the whole list, as the rail draws it.
+    if (!filtering || tab !== 'building' || collapsed) return null;
+    const out = new Map<number, FilterMatch>();
+    for (const task of tasks) {
+      const hit = matchFields(taskFields(task), query);
+      if (hit) out.set(task.id, hit);
+    }
+    return out;
+  }, [tasks, query, filtering, tab, collapsed]);
+  /** What the list draws: every group, or, while filtering, the matches, and only groups left with one. */
+  const sections = useMemo(
+    () =>
+      found
+        ? allSections.flatMap((g) => {
+            const rows = g.tasks.filter((t) => found.has(t.id));
+            return rows.length > 0 ? [{ ...g, tasks: rows }] : [];
+          })
+        : allSections,
+    [allSections, found],
+  );
+  const allCount = useMemo(() => allSections.reduce((n, g) => n + g.tasks.length, 0), [allSections]);
+
+  /** Render order — the order arrow keys and ⌘1..9 walk: the rows on screen, filtered too. */
   const ordered = useMemo(() => sections.flatMap((g) => g.tasks), [sections]);
 
   const orderedRef = useRef(ordered);
@@ -469,6 +523,15 @@ export default function TaskList({
     // where focus lands right after a selection, gives them up (shortcuts.ts).
     'mod+arrowup': { run: () => step(-1), ...TASK_ARROW_TERMS },
     'mod+arrowdown': { run: () => step(1), ...TASK_ARROW_TERMS },
+    // The filter (#493), from anywhere but the editor, whose CodeMirror
+    // search has ⌘F, and a written Review Guide, which stops it in its own
+    // keydown before the window hears it (shortcuts.ts).
+    'mod+f': {
+      run: () => openFilterRef.current(),
+      standAsideIn: '.cm-editor',
+      whenHandled: 'ignore',
+      unless: (e) => e.isComposing || e.keyCode === 229 || modalOpen(),
+    },
   });
 
   // Keep the selected row in view when selection moves from elsewhere.
@@ -500,6 +563,93 @@ export default function TaskList({
     const clamped = Math.min(list.length - 1, Math.max(0, next));
     const task = list[clamped];
     if (task) onSelect(task.id);
+  };
+
+  /** Opens the field, or focuses it when open; the rail opens to show it. */
+  const openFilter = () => {
+    if (collapsed) {
+      if (!onCollapsedChange) return;
+      onCollapsedChange(false);
+    }
+    setFilterOpen(true);
+    filterWantsFocus.current = true;
+    setFocusTick((n) => n + 1);
+  };
+  const openFilterRef = useRef(openFilter);
+  openFilterRef.current = openFilter;
+  useEffect(() => {
+    const input = filterRef.current;
+    if (!filterWantsFocus.current || !input) return;
+    filterWantsFocus.current = false;
+    input.focus();
+    input.select();
+  });
+  /** Clear Filter, where nothing matches: the text goes, the field stays to type again. */
+  const clearFilterText = () => {
+    setFilterText('');
+    setFilterPick(null);
+    filterRef.current?.focus();
+  };
+  /** Closes the field, its text gone, and gives the keyboard back to the list. */
+  const closeFilter = () => {
+    setFilterText('');
+    setFilterPick(null);
+    setFilterOpen(false);
+    rootRef.current?.focus();
+  };
+
+  /*
+   * The matches, in the order drawn, as the field's ↑ / ↓ walk them: the
+   * Building rows, or the Reviewing tab's PRs and its review tasks whose PR
+   * left the list.
+   */
+  // Not memoised: the Reviewing groups are rebuilt on every render.
+  const reviewMatches = (() => {
+    // Not before the list is read: "Asking GitHub…" says it all, with no
+    // "No task matches" or "0 of 0" beside it.
+    if (!filtering || tab !== 'reviewing' || reviewState.kind !== 'ready') return null;
+    const all = reviewEntries(reviewGroupsNow, reviewTasks, reviewState);
+    const matches = new Map<string, FilterMatch>();
+    for (const entry of all) {
+      const hit = matchFields(entry.fields, query);
+      if (hit) matches.set(entry.key, hit);
+    }
+    return { total: all.length, matches };
+  })();
+  const matchKeys: readonly string[] = !filtering
+    ? []
+    : tab === 'reviewing'
+      ? [...(reviewMatches?.matches.keys() ?? [])]
+      : ordered.map((t) => taskKey(t.id));
+  /** The highlighted match: the one moved to while it still matches, else the first. */
+  const highlight = filtering ? (filterPick !== null && matchKeys.includes(filterPick) ? filterPick : (matchKeys[0] ?? null)) : null;
+  useEffect(() => {
+    if (highlight !== null) document.getElementById(rowDomId(highlight))?.scrollIntoView({ block: 'nearest' });
+  }, [highlight]);
+  const moveHighlight = (delta: 1 | -1) => {
+    if (matchKeys.length === 0) return;
+    const at = highlight === null ? -1 : matchKeys.indexOf(highlight);
+    const next = at === -1 ? (delta > 0 ? 0 : matchKeys.length - 1) : Math.min(matchKeys.length - 1, Math.max(0, at + delta));
+    setFilterPick(matchKeys[next] ?? null);
+  };
+  /** ↩: the highlighted row, opened as a click on it would; the filter stays. */
+  const openHighlight = () => {
+    if (highlight === null) return;
+    const id = taskIdOf(highlight);
+    if (id !== null) onSelect(id);
+    // A PR's row: its own click, which checks it out or selects its task.
+    else document.getElementById(rowDomId(highlight))?.click();
+  };
+
+  const onRootKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    // A field in the list (the filter, a rename, Review a PR…) types its keys.
+    if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      openFilter();
+      return;
+    }
+    if (tab === 'building') onKeyDown(e);
   };
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -560,8 +710,8 @@ export default function TaskList({
   } | null>(null);
   const swallowClick = useRef(false);
   const pinnedIds = useMemo(
-    () => sections.find((g) => g.key === 'pinned')?.tasks.map((t) => t.id) ?? [],
-    [sections],
+    () => allSections.find((g) => g.key === 'pinned')?.tasks.map((t) => t.id) ?? [],
+    [allSections],
   );
   const pinnedIdsRef = useRef(pinnedIds);
   pinnedIdsRef.current = pinnedIds;
@@ -720,7 +870,7 @@ export default function TaskList({
   if (collapsed) {
     return (
       <TaskRail
-        sections={sections}
+        sections={allSections}
         selectedId={selectedId}
         onSelect={onSelect}
         onNew={onNew}
@@ -741,8 +891,9 @@ export default function TaskList({
        since it is where ↑/↓ are handled, and the selected row shows which. */
     <div
       className="tasklist"
+      ref={rootRef}
       tabIndex={0}
-      onKeyDown={tab === 'building' ? onKeyDown : undefined}
+      onKeyDown={onRootKeyDown}
       role={tab === 'building' ? 'listbox' : undefined}
       aria-label={tab === 'building' ? 'Tasks' : undefined}
       data-focus-area="tasks"
@@ -759,12 +910,43 @@ export default function TaskList({
       }}
     >
       <div className="tasklist-head">
+        {filterOpen ? (
+          /* The filter (#493) in the tabs' place, and the head's buttons':
+             the whole row, as the mockup was approved. ⌘N still works. */
+          <TaskFilterField
+            value={filterText}
+            onChange={(v) => {
+              setFilterText(v);
+              setFilterPick(null);
+            }}
+            count={
+              filtering
+                ? tab === 'reviewing'
+                  ? reviewMatches && { shown: reviewMatches.matches.size, total: reviewMatches.total }
+                  : { shown: ordered.length, total: allCount }
+                : null
+            }
+            tabName={tab === 'reviewing' ? 'Reviewing' : 'Building'}
+            activeId={highlight === null ? null : rowDomId(highlight)}
+            onMove={moveHighlight}
+            onOpen={openHighlight}
+            onEscape={() => {
+              if (filterText !== '') {
+                setFilterText('');
+                setFilterPick(null);
+              } else closeFilter();
+            }}
+            onClose={closeFilter}
+            inputRef={filterRef}
+          />
+        ) : (
+        <>
         {/* Two tabs (#287): your tasks, and PRs asked of you for review. The
             project is named by its tab in the title bar, or, with one
             project, by the title bar's Projects; this row has no room for a
             third label. Each tab counts its list: Building its live tasks,
             Reviewing what waits on you. Both fit whole at the sidebar's 300px
-            minimum (#306); past that -- a three-digit count, a larger text
+            minimum (#306), beside Filter too (#493); past that -- a three-digit count, a larger text
             size -- they shrink together and their labels end in "…", never
             cut at the track's edge. The full name is in the tooltip. */}
         <div className="seg tasklist-tabs" role="tablist" aria-label="Task list">
@@ -789,6 +971,17 @@ export default function TaskList({
             {reviewCount !== null && <span className="tasklist-tab-count">{reviewCount}</span>}
           </button>
         </div>
+        {/* Filter (#493): the field takes the tabs' place. Before the tab's
+            action, so + and ‹ keep their places at the end. */}
+        <button
+          type="button"
+          className="icon-btn tasklist-filter"
+          onClick={openFilter}
+          aria-label="Filter Tasks"
+          title="Filter Tasks (⌘F)"
+        >
+          <FilterIcon size={16} />
+        </button>
         {/* One 28px action at the end, whichever tab is showing, so nothing
             else in the row moves when switching: New Task in Building
             (a review is not started from a blank form; ⌘N works from both),
@@ -822,6 +1015,8 @@ export default function TaskList({
             <ChevronGlyph dir="left" />
           </button>
         )}
+        </>
+        )}
       </div>
 
       {tab === 'reviewing' ? (
@@ -835,7 +1030,11 @@ export default function TaskList({
             onSelect={onSelect}
             onOpened={onReviewOpened}
             age={(ts) => relativeTime(ts, now)}
+            filter={reviewMatches ? { matches: reviewMatches.matches, highlight } : null}
           />
+          {reviewMatches && reviewMatches.matches.size === 0 && (
+            <NoMatch query={query} onClear={clearFilterText} />
+          )}
         </div>
       ) : (
       <div
@@ -849,14 +1048,16 @@ export default function TaskList({
       >
         {/* Above Needs You (#332): what sessions propose waits on you
             before anything else can. Not tasks, so not options. */}
+        {/* Not tasks, so never a match: out of the way while filtering. */}
         <ProposedGroup
-          proposals={proposals}
+          proposals={filtering ? NO_PROPOSALS : proposals}
           titleOf={titleOf ?? (() => null)}
           age={(ts) => relativeTime(ts, now)}
           onApprove={(req) => onApproveProposal?.(req)}
           onDeny={(id) => onDenyProposal?.(id)}
         />
-        {ordered.length === 0 && (
+        {filtering && ordered.length === 0 && <NoMatch query={query} onClear={clearFilterText} />}
+        {!filtering && ordered.length === 0 && (
           <EmptyState
             projectCount={projects?.length ?? 0}
             activeProject={activeProject}
@@ -884,7 +1085,9 @@ export default function TaskList({
             </div>
             {(group.key === 'pinned' ? previewPinned(group.tasks) : group.tasks).map((task) => {
               const index = ordered.indexOf(task);
-              const draggable = group.key === 'pinned' && !!onDropPin && renamingId !== task.id;
+              // Not while filtering (#493): with rows hidden there is no
+              // telling where among them a dropped row would land.
+              const draggable = group.key === 'pinned' && !!onDropPin && renamingId !== task.id && !filtering;
               return (
                 <TaskRow
                   key={task.id}
@@ -912,6 +1115,8 @@ export default function TaskList({
                   prVersion={prVersion}
                   ciVersion={ciVersion}
                   reviewVersion={reviewVersion}
+                  found={found?.get(task.id) ?? null}
+                  highlighted={highlight === taskKey(task.id)}
                   onSelect={rowSelect}
                   onOpenMenu={openMenu}
                   onRename={rowRename}
@@ -973,21 +1178,44 @@ function RowPin() {
   );
 }
 
-/** The row's name: an issue key leads, as its own chip, then the rest. */
-function rowTitle(task: Task, pinMark = false): ReactNode {
+/**
+ * The row's name: an issue key leads, as its own chip, then the rest. With
+ * the filter's match in the title (#493), each piece marks its part of it.
+ */
+function rowTitle(task: Task, pinMark = false, range: Range | null = null): ReactNode {
   const issue = parseIssueKey(task.title);
+  const keyAt = issue ? task.title.indexOf(issue.key) : -1;
+  const restAt = issue && issue.rest ? task.title.indexOf(issue.rest, keyAt + issue.key.length) : -1;
   return (
     <>
       {pinMark && <RowPin />}
       {issue ? (
         <>
-          <span className="task-key">{issue.key}</span>
-          {issue.rest && <span className="task-rest">{issue.rest}</span>}
+          <span className="task-key">
+            <Marked text={issue.key} range={range} from={keyAt} />
+          </span>
+          {issue.rest && (
+            <span className="task-rest">
+              <Marked text={issue.rest} range={range} from={restAt} />
+            </span>
+          )}
         </>
       ) : (
-        task.title
+        <Marked text={task.title} range={range} />
       )}
     </>
+  );
+}
+
+/** Where the filter finds nothing (#493): says so, and offers the way back. */
+function NoMatch({ query, onClear }: { query: string; onClear: () => void }) {
+  return (
+    <div className="task-filter-empty">
+      <p>No task matches “{query}”.</p>
+      <button type="button" className="btn" onClick={onClear}>
+        Clear Filter
+      </button>
+    </div>
   );
 }
 
@@ -1210,6 +1438,10 @@ interface TaskRowProps extends Omit<RowMetaFacts, 'selected' | 'pinnedState'> {
   previewWaiting: boolean;
   /** A trigger card's word (#448), or null. */
   triggerWord: string | null;
+  /** How the filter matched it (#493), while it filters; null otherwise. */
+  found: FilterMatch | null;
+  /** The filter's highlighted row (#493): ↩ in the field opens it. */
+  highlighted: boolean;
   /** Not read: they redraw the row when the caches it reads change. */
   prVersion: number;
   ciVersion: number;
@@ -1244,6 +1476,8 @@ const TaskRow = memo(function TaskRow({
   gate,
   previewWaiting,
   triggerWord,
+  found,
+  highlighted,
   onSelect,
   onOpenMenu,
   onRename,
@@ -1254,7 +1488,9 @@ const TaskRow = memo(function TaskRow({
   return (
     <div
       className="task-row"
+      id={rowDomId(taskKey(task.id))}
       data-task-id={task.id}
+      data-filter-hl={highlighted || undefined}
       data-selected={selected}
       data-status={task.status}
       /* Drives the pulse. Present only until the row is selected,
@@ -1293,7 +1529,7 @@ const TaskRow = memo(function TaskRow({
           onDone={onRenameDone}
         />
       ) : (
-      <span className="task-title">{rowTitle(task, pinMark)}</span>
+      <span className="task-title">{rowTitle(task, pinMark, found?.title ?? null)}</span>
       )}
       <span className="task-age">{age}</span>
       {/* Shares the age's spot and swaps in on hover: reserving
@@ -1309,6 +1545,8 @@ const TaskRow = memo(function TaskRow({
         pinnedState: group === 'pinned',
       })}
       {rowWhy(task, previewWaiting, triggerWord)}
+      {/* The filter matched its branch or summary, not its title (#493). */}
+      <FoundLine found={found} className="task-found" />
       {/* Sends "try again" (#338): only while the session is live. */}
       {stoppedOnError(task) && <TryAgainButton task={task} />}
       <ContextMeter usage={ctx} variant="hairline" />

@@ -330,3 +330,57 @@ describe('Review Started and Approved (#315)', () => {
     expect(within(tab(/Reviewing/)).getByText('1')).toBeTruthy();
   });
 });
+
+describe('the filter in Reviewing (#493)', () => {
+  const field = () => screen.queryByRole('textbox', { name: 'Filter Tasks' }) as HTMLInputElement | null;
+  const type = (text: string) => fireEvent.change(field()!, { target: { value: text } });
+  const shownRows = () => Array.from(document.querySelectorAll('.review-row .review-title')).map((t) => t.textContent);
+
+  it('filters the PRs of the tab shown, hides the groups left empty, counts, and ↩ opens the highlighted PR', async () => {
+    await renderList();
+    fireEvent.click(tab(/Reviewing/));
+    fireEvent.keyDown(document.body, { key: 'f', code: 'KeyF', metaKey: true });
+    expect(field()!.placeholder).toBe('Filter Reviewing');
+    type('412');
+    expect(shownRows()).toEqual(['#412 Retry webhook delivery']);
+    expect(screen.queryByText('Requested')).toBeNull();
+    expect(document.querySelector('.task-filter [role="status"]')!.textContent).toBe('1 of 2');
+    expect(document.querySelector('.review-number mark')!.textContent).toBe('412');
+    expect(document.querySelector('.review-row[data-filter-hl]')!.textContent).toContain('Retry webhook delivery');
+    await act(async () => {
+      fireEvent.keyDown(field()!, { key: 'Enter' });
+      await Promise.resolve();
+    });
+    expect(opened.calls).toEqual(['u/412']);
+    expect(field()!.value).toBe('412');
+  });
+
+  it('while GitHub is still being asked, says only that: no "No task matches", no count', async () => {
+    store.setReviewFetcherForTests(() => new Promise(() => {}), () => NOW);
+    data.set(KEYS.taskListTab, 'reviewing');
+    render(list(null));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.keyDown(document.body, { key: 'f', code: 'KeyF', metaKey: true });
+    type('412');
+    expect(screen.getByText('Asking GitHub…')).toBeTruthy();
+    expect(screen.queryByText(/No task matches/)).toBeNull();
+    expect(document.querySelector('.task-filter [role="status"]')!.textContent).toBe('');
+  });
+
+  it('matches a review task’s branch, and says so; with nothing, says that', async () => {
+    await renderList();
+    fireEvent.click(tab(/Reviewing/));
+    fireEvent.keyDown(document.body, { key: 'f', code: 'KeyF', metaKey: true });
+    type('review/4');
+    expect(shownRows()).toEqual(['#405 Bump parser']);
+    expect(document.querySelector('.review-found')!.textContent).toBe('branch review/405');
+    fireEvent.keyDown(field()!, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith(7);
+    type('zzz');
+    expect(shownRows()).toEqual([]);
+    expect(screen.getByText('No task matches “zzz”.')).toBeTruthy();
+    expect(screen.queryByText(/No reviews asked of you/)).toBeNull();
+  });
+});
