@@ -31,6 +31,8 @@ import type { ReviewPr } from '../gh/reviewRequests';
 import { openReviewTask, reviewTaskFor } from './openReview';
 import ReviewAnyPr from './ReviewAnyPr';
 import { behindWords, isUpdating, runReviewUpdate, useCopyBehind } from '../guide/copyUpdate';
+import { FoundLine, Marked } from './TaskFilterField';
+import { prKey, rowDomId, taskKey, type FilterFields, type FilterMatch } from './taskFilter';
 import './reviewupdate.css';
 import './reviewlist.css';
 
@@ -46,10 +48,67 @@ export interface ReviewListProps {
   onOpened?: (task: Task) => void;
   /** The age shown at a row's end ("2h"), as the task rows show theirs. */
   age: (ts: number) => string;
+  /**
+   * The task list's filter (#493), while it has text: the rows that match,
+   * by {@link prKey} / {@link taskKey}, and the one highlighted. Rows and
+   * groups with no match are not drawn, nor the "no reviews" line.
+   */
+  filter?: { matches: ReadonlyMap<string, FilterMatch>; highlight: string | null } | null;
 }
 
 function prNumberOf(url: string): string {
   return /\/pull\/(\d+)/.exec(url)?.[1] ?? '';
+}
+
+/**
+ * Review tasks whose PR is no longer listed (merged, closed, no longer asking
+ * for you), shown last: only once the list has been read.
+ */
+export function leftOverTasks(groups: readonly ReviewGroup[], reviewTasks: readonly Task[], state: ReviewListState): Task[] {
+  if (state.kind !== 'ready') return [];
+  const listed = new Set(groups.flatMap((g) => g.rows.map((r) => r.pr.url)));
+  return reviewTasks.filter((t) => t.reviewUrl && !listed.has(t.reviewUrl));
+}
+
+/**
+ * Every row of the tab, in the order drawn, with what the task list's filter
+ * matches it against (#493): the title as the row shows it ("#412 Retry
+ * webhook delivery"), and the branch and summary of its review task, once
+ * there is one.
+ */
+export function reviewEntries(
+  groups: readonly ReviewGroup[],
+  reviewTasks: readonly Task[],
+  state: ReviewListState,
+): { key: string; fields: FilterFields }[] {
+  const rows = groups.flatMap((g) =>
+    g.rows.map((row) => {
+      const task = reviewTaskFor(reviewTasks, row.pr.url);
+      return {
+        key: prKey(row.pr.url),
+        fields: { title: `#${row.pr.number} ${row.pr.title}`, branch: task?.branch ?? null, summary: task?.summary ?? null },
+      };
+    }),
+  );
+  const left = leftOverTasks(groups, reviewTasks, state).map((t) => ({
+    key: taskKey(t.id),
+    fields: { title: `#${prNumberOf(t.reviewUrl ?? '')} ${t.title}`, branch: t.branch, summary: t.summary },
+  }));
+  return [...rows, ...left];
+}
+
+/** "#412" and the title, each with its part of a filter match marked. */
+function NumberedTitle({ number, title, found }: { number: string; title: string; found: FilterMatch | null | undefined }) {
+  const range = found?.title ?? null;
+  const head = `#${number}`;
+  return (
+    <span className="review-title">
+      <span className="review-number">
+        <Marked text={head} range={range} />
+      </span>{' '}
+      <Marked text={title} range={range} from={head.length + 1} />
+    </span>
+  );
 }
 
 function Row({
@@ -61,6 +120,8 @@ function Row({
   onClick,
   onUpdate,
   age,
+  found,
+  highlighted,
 }: {
   row: ReviewRow;
   task: Task | null;
@@ -71,6 +132,10 @@ function Row({
   /** Update Copy for the row's task (#352). */
   onUpdate: () => void;
   age: (ts: number) => string;
+  /** How the task list's filter matched it (#493), while it filters. */
+  found?: FilterMatch | null;
+  /** The filter's highlighted row: ↩ in the field opens it. */
+  highlighted?: boolean;
 }) {
   const { pr, activity } = row;
   // The copy behind the PR (#352): said once, on its own line with Update;
@@ -85,6 +150,8 @@ function Row({
       <button
         type="button"
         className="review-row"
+        id={rowDomId(prKey(pr.url))}
+        data-filter-hl={highlighted || undefined}
         data-unseen={activity.unseen || undefined}
         data-selected={selected || undefined}
         aria-busy={opening || undefined}
@@ -94,9 +161,7 @@ function Row({
           .join('\n')}
         onClick={onClick}
       >
-        <span className="review-title">
-          <span className="review-number">#{pr.number}</span> {pr.title}
-        </span>
+        <NumberedTitle number={String(pr.number)} title={pr.title} found={found} />
         <span className="review-age">
           {activity.unseen && <span className="review-dot" aria-label="New activity" role="img" />}
           {age(row.at)}
@@ -114,6 +179,7 @@ function Row({
             <span className="review-add">+{pr.additions}</span> <span className="review-del">−{pr.deletions}</span>
           </span>
         </span>
+        <FoundLine found={found} className="review-found" />
       </button>
       {task && (behind || busy) && (
         <button
@@ -151,6 +217,7 @@ export default function ReviewList({
   onSelect,
   onOpened,
   age,
+  filter = null,
 }: ReviewListProps) {
   const [opening, setOpening] = useState<string | null>(null);
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
@@ -191,7 +258,14 @@ export default function ReviewList({
   }
 
   const listed = new Set(groups.flatMap((g) => g.rows.map((r) => r.pr.url)));
-  const leftOver = state.kind === 'ready' ? reviewTasks.filter((t) => t.reviewUrl && !listed.has(t.reviewUrl)) : [];
+  // Filtered (#493): only the rows that match, and only groups left with one.
+  const shownGroups = filter
+    ? groups.flatMap((g) => {
+        const rows = g.rows.filter((r) => filter.matches.has(prKey(r.pr.url)));
+        return rows.length > 0 ? [{ ...g, rows }] : [];
+      })
+    : groups;
+  const leftOver = leftOverTasks(groups, reviewTasks, state).filter((t) => !filter || filter.matches.has(taskKey(t.id)));
 
   // Under the button only when no row shows it already.
   const pickedShown = picked !== null && picked.projectId === project.id && !listed.has(picked.url) ? picked : null;
@@ -206,7 +280,7 @@ export default function ReviewList({
         GitHub remote.
       </p>
     );
-  } else if (groups.length === 0 && leftOver.length === 0) {
+  } else if (!filter && groups.length === 0 && leftOver.length === 0) {
     body = <p className="review-empty">No reviews asked of you in {project.name}.</p>;
   }
 
@@ -237,7 +311,7 @@ export default function ReviewList({
         </p>
       )}
       {body}
-      {groups.map((g) => (
+      {shownGroups.map((g) => (
         <div key={g.key} className="task-group" role="group" aria-labelledby={`review-group-${g.key}`}>
           <div className="group-label review-group-label" id={`review-group-${g.key}`}>
             <span>{REVIEW_GROUP_TITLE[g.key]}</span>
@@ -260,6 +334,8 @@ export default function ReviewList({
                   void runReviewUpdate(task);
                 }}
                 age={age}
+                found={filter?.matches.get(prKey(row.pr.url))}
+                highlighted={filter?.highlight === prKey(row.pr.url)}
               />
             );
           })}
@@ -271,20 +347,24 @@ export default function ReviewList({
             <span>Closed or No Longer Asked</span>
             <span className="group-count">{leftOver.length}</span>
           </div>
-          {leftOver.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className="review-row"
-              data-selected={t.id === selectedId || undefined}
-              onClick={() => onSelect(t.id)}
-            >
-              <span className="review-title">
-                <span className="review-number">#{prNumberOf(t.reviewUrl ?? '')}</span> {t.title}
-              </span>
-              <span className="review-age">{age(t.lastActivityAt ?? t.createdAt)}</span>
-            </button>
-          ))}
+          {leftOver.map((t) => {
+            const found = filter?.matches.get(taskKey(t.id));
+            return (
+              <button
+                key={t.id}
+                type="button"
+                className="review-row"
+                id={rowDomId(taskKey(t.id))}
+                data-filter-hl={filter?.highlight === taskKey(t.id) || undefined}
+                data-selected={t.id === selectedId || undefined}
+                onClick={() => onSelect(t.id)}
+              >
+                <NumberedTitle number={prNumberOf(t.reviewUrl ?? '')} title={t.title} found={found} />
+                <span className="review-age">{age(t.lastActivityAt ?? t.createdAt)}</span>
+                <FoundLine found={found} className="review-found" />
+              </button>
+            );
+          })}
         </div>
       )}
     </>

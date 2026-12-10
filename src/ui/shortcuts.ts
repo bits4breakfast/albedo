@@ -121,15 +121,30 @@
  * While focus is in a written guide -- its fields too -- ⌘F searches the
  * file being read and ⇧⌘F every file in the guide (#413). GuidePane hears
  * both in its own keydown, from `code` (`KeyF`), Command only, and stops
- * them there, so the window's ⇧⌘F (Find in Files, bubble phase) never hears
- * the key. Everywhere else -- a guide not yet written, the transcript, the
- * terminals, the editor -- ⇧⌘F is Find in Files, unchanged. ⌘F is bound
- * nowhere app-wide; CodeMirror's search keymap takes it in the editor, where
- * the guide never is. Checked against CodeMirror's default, history and
- * search keymaps, editorKeys.ts, focusAreas.ts, every other keydown
- * listener in src (none reads F) and the native menu (Tauri's default has
- * no Find; its Enter Full Screen is ⌃⌘F, which GuidePane leaves alone, as
- * it refuses Control).
+ * them there, so the window's ⌘F (the task filter) and ⇧⌘F (Find in Files),
+ * both in the bubble phase, never hear the key. Everywhere else -- a guide
+ * not yet written, the transcript, the terminals, the editor -- ⇧⌘F is Find
+ * in Files, unchanged.
+ *
+ * ## ⌘F: filter the task list
+ *
+ * Opens the task list's filter field, or focuses it when open (#493), from
+ * anywhere but the two places that have their own find: the editor, where
+ * CodeMirror's search keymap takes it (the binding stands aside anywhere in
+ * a `.cm-editor`, its search panel included, and ignores a key already
+ * handled), and a written Review Guide, which stops it in its own keydown
+ * (above). From `code` (`KeyF`), Command only, as the guide reads it: ⌃F is
+ * the terminals' (Claude Code's and the shell's forward-char) and stays
+ * theirs, ⌥⌘F composes nothing and is left unbound, ⇧⌘F is Find in Files,
+ * and ⌃⌘F (the native Enter Full Screen) refuses Control. Live while typing
+ * (the message box, a task title, the transcript's fields), and taken from
+ * the terminals (TAKEN_FROM_TERMINAL), so xterm never acts on it and the
+ * pty gets nothing. Not under a modal dialog, and not while an input method
+ * composes. The list collapsed to its rail opens to show the field. Checked
+ * against CodeMirror's default, history and search keymaps (Mod-f is
+ * openSearchPanel, in the editor only), editorKeys.ts, focusAreas.ts, every
+ * other keydown listener in src (only GuidePane reads F) and the native menu
+ * (only ⌘Q and ⌘W; Tauri's default has no Find).
  *
  * ## ⌘T: the shell
  *
@@ -269,6 +284,7 @@ export type Combo =
   | 'mod+o'
   | 'mod+shift+o'
   | 'mod+alt+o'
+  | 'mod+f'
   | 'mod+shift+f'
   | 'mod+shift+p'
   | 'mod+alt+p'
@@ -311,7 +327,8 @@ export type Gesture =
   | 'guide mod+r'
   | 'guide mod+shift+r'
   | 'guide mod+f'
-  | 'guide mod+shift+f';
+  | 'guide mod+shift+f'
+  | 'tasks /';
 
 export interface ShortcutDoc {
   combo: Combo | Gesture;
@@ -350,6 +367,8 @@ export const SHORTCUTS: readonly ShortcutDoc[] = [
   { combo: 'mod+o', keys: '⌘O', description: 'Go to Class' },
   { combo: 'mod+alt+o', keys: '⌥⌘O', description: 'Go to Symbol' },
   { combo: 'shift shift', keys: '⇧⇧', description: 'Search Everywhere' },
+  { combo: 'mod+f', keys: '⌘F', description: 'Filter the Task List (in the Editor and a Review Guide: Find There)' },
+  { combo: 'tasks /', keys: '/', description: 'In the Task List: Filter It (↑ / ↓ Move, ↩ Opens, Esc Clears, Esc Again Closes)' },
   { combo: 'mod+shift+f', keys: '⇧⌘F', description: 'Find in Files (in the Review Guide: Search All Its Files)' },
   { combo: 'mod+shift+p', keys: '⇧⌘P', description: 'Push the Selected Task (Commits First)' },
   { combo: 'mod+alt+p', keys: '⌥⌘P', description: 'Pin / Unpin the Selected Task' },
@@ -492,6 +511,11 @@ export function comboOf(
   if (e.code === 'KeyF' && e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey) {
     return { combo: 'mod+shift+f', digit: null };
   }
+  // The task filter (#493): the same key without Shift, Command only too
+  // (⌃F is the terminals' forward-char; ⌃⌘F the native Enter Full Screen).
+  if (e.code === 'KeyF' && e.metaKey && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+    return { combo: 'mod+f', digit: null };
+  }
   // Push, on the same terms: two modifiers, because it starts a commit and a
   // push, and Command only, because Ctrl+P belongs to the terminal.
   if (e.code === 'KeyP' && e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey) {
@@ -601,6 +625,7 @@ export function comboOf(
 /** Combos the app takes from a focused terminal rather than sharing them. */
 const TAKEN_FROM_TERMINAL: ReadonlySet<Combo> = new Set([
   'mod+alt+digit',
+  'mod+f',
   'mod+shift+[',
   'mod+shift+]',
   'mod+shift+r',
