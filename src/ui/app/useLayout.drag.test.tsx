@@ -283,7 +283,7 @@ describe('the task list drag (#364)', () => {
     render(<Harness />);
     press('sidebar-splitter');
     moveTo(100);
-    expect(el('sidebar')!.style.width).toBe('300px');
+    expect(el('sidebar')!.style.width).toBe('336px');
     moveTo(900);
     expect(el('sidebar')!.style.width).toBe('480px');
     release();

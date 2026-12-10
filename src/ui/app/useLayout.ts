@@ -16,14 +16,15 @@ export type RightTab = 'transcript' | 'files' | 'editor' | 'guide';
 export type Dragging = null | 'sidebar' | 'split' | 'files' | 'shell';
 
 /**
- * The task list. 300px is the narrowest at which its header shows both tabs
- * whole -- "Building 13" and "Reviewing 2" need 207px of track, and at 300px
- * there are 210px beside New Task and Collapse (#306). A width saved narrower
- * before that opens at 300px.
+ * The task list. 336px is the narrowest at which its header shows both tabs
+ * whole -- "Building 13" and "Reviewing 2" need 207px of track, and at 336px
+ * there are 210px beside Filter, New Task and Collapse. It was 300px (#306)
+ * until the filter's magnifier (#493) took 36px of the head. A width saved
+ * narrower opens at 336px.
  */
-export const SIDEBAR_MIN = 300;
+export const SIDEBAR_MIN = 336;
 const SIDEBAR_MAX = 480;
-const SIDEBAR_DEFAULT = 300;
+const SIDEBAR_DEFAULT = 336;
 /**
  * The pinned files column. Narrow by nature — paths, counts, a status chip —
  * which is why it works where a fourth READING pane does not.

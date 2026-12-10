@@ -132,8 +132,9 @@
   --del: #a8241d;                             /* 5.75 */
   --del-soft: #fbe9e8;
   --on-del-soft: #8a1d17;                     /* 7.90 on --del-soft */
-  /* Search matches (#413): a match's own ground, opaque, over any row (a
-     diff's add / del tint, a word change, a picked result), and its own text
+  /* Search matches (#413), and the task filter's (#493): a match's own
+     ground, opaque, over any row (a diff's add / del tint, a word change, a
+     picked result, a selected or Needs You task row), and its own text
      tier, so the ratio never depends on the row: --on-hit 15.96 on --hit,
      10.82 on --hit-cur. Syntax colour gives way inside a match for this. */
   --hit: #ffe58a;

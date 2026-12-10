@@ -489,3 +489,100 @@
    so + and ‹ sit together at the end and the tabs stay where they are. */
 .tasklist-head .tasklist-action { margin-left: auto; }
 .tasklist-head .tasklist-action + .tasklist-collapse { margin-left: 0; }
+
+/* --------------------------------------------------------------------------
+   The filter (#493)
+
+   A magnifier before the tab's action, and, while open, a field across the
+   whole head in the tabs' place, so the list spends no row on it. The field
+   is a well, as the guide's search field is: --text-strong typed, --faint
+   placeholder, --muted glyph, count and ✕, all on --panel-inset, with a
+   --focus edge while it has the keyboard. A match is --on-hit on --hit, the
+   app's search-match pair (styles.css), its own ground and ink on whatever
+   ground the row has. The highlighted match is lifted on --panel-raised, the
+   ground every row text tier is cleared against; the line saying where it
+   matched is --muted, cleared on every row ground. Measured in
+   taskFilterContrast.test.ts. Nothing dimmed after the token.
+   -------------------------------------------------------------------------- */
+
+.tasklist-head .tasklist-filter { margin-left: auto; }
+.tasklist-head .tasklist-filter + .tasklist-action { margin-left: 0; }
+
+.task-filter {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 3px 0 8px;
+  background: var(--panel-inset);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+.task-filter:focus-within { border-color: var(--focus); }
+.task-filter-glyph { flex: none; display: inline-flex; color: var(--muted); }
+.task-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  font: inherit;
+  font-size: var(--fs-md);
+  color: var(--text-strong);
+  background: transparent;
+  border: 0;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.task-filter-input::placeholder { color: var(--faint); }
+.task-filter-count {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.task-filter-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  border-radius: var(--radius-sm);
+}
+.task-filter-close:hover { color: var(--text-strong); background: var(--panel-hover); }
+
+/* The matched text, in a title, a PR's title or the line below. */
+.task-hit { background: var(--hit); color: var(--on-hit); border-radius: 2px; }
+
+/* The match ↩ opens. The selection's ring and tint win over it. */
+.task-row[data-filter-hl='true']:not([data-selected='true']),
+.review-row[data-filter-hl]:not([data-selected]) { background: var(--panel-raised); }
+
+/* Where it matched, when the title does not hold it: "branch abc-2559-…",
+   or the summary. On a line of its own, under any error or trigger line. */
+.task-found,
+.review-found {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-found { grid-row: 3; }
+.task-found[data-field='branch'] .task-found-text,
+.review-found[data-field='branch'] .task-found-text { font-family: var(--font-mono); }
+
+.task-filter-empty {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.task-filter-empty p { margin: 0 0 10px; }

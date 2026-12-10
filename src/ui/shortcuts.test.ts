@@ -90,6 +90,7 @@ describe('SHORTCUTS', () => {
       comboOf(ev({ key: 'O', code: 'KeyO', metaKey: true, shiftKey: true }))?.combo,
       comboOf(ev({ key: 'ø', code: 'KeyO', metaKey: true, altKey: true }))?.combo,
       comboOf(ev({ key: 'F', code: 'KeyF', metaKey: true, shiftKey: true }))?.combo,
+      comboOf(ev({ key: 'f', code: 'KeyF', metaKey: true }))?.combo,
       comboOf(ev({ key: 'P', code: 'KeyP', metaKey: true, shiftKey: true }))?.combo,
       comboOf(ev({ key: 'R', code: 'KeyR', metaKey: true, shiftKey: true }))?.combo,
       comboOf(ev({ key: 'G', code: 'KeyG', metaKey: true, shiftKey: true }))?.combo,
@@ -115,9 +116,9 @@ describe('SHORTCUTS', () => {
     // `editor …` entries are bound in CodeMirror's keymap (FileEditor.tsx),
     // `transcript …` ones in the transcript pane, `new-task …` in its
     // dialog, `focus …` in focusAreas.ts and `guide …` in the Review Guide
-    // (GuidePane.tsx), none of which this matcher sees.
+    // (GuidePane.tsx), `tasks …` in the task list, none of which this matcher sees.
     for (const s of SHORTCUTS) {
-      if (['editor ', 'transcript ', 'new-task ', 'focus ', 'guide '].some((p) => s.combo.startsWith(p))) continue;
+      if (['editor ', 'transcript ', 'new-task ', 'focus ', 'guide ', 'tasks '].some((p) => s.combo.startsWith(p))) continue;
       expect(reachable).toContain(s.combo);
     }
   });
@@ -223,11 +224,28 @@ describe('find in files', () => {
     expect(comboOf(ev({ key: 'F', code: 'KeyF', metaKey: true, shiftKey: true }))?.combo).toBe('mod+shift+f');
   });
 
-  it('refuses Control, Alt, and ⌘F without Shift', () => {
+  it('refuses Control and Alt', () => {
     expect(comboOf(ev({ key: 'F', code: 'KeyF', ctrlKey: true, shiftKey: true }))).toBeNull();
     expect(comboOf(ev({ key: 'F', code: 'KeyF', metaKey: true, ctrlKey: true, shiftKey: true }))).toBeNull();
     expect(comboOf(ev({ key: 'Ï', code: 'KeyF', metaKey: true, altKey: true, shiftKey: true }))).toBeNull();
-    expect(comboOf(ev({ key: 'f', code: 'KeyF', metaKey: true }))).toBeNull();
+  });
+});
+
+describe('the task filter (#493)', () => {
+  it('maps ⌘F by physical key, Command only', () => {
+    expect(comboOf(ev({ key: 'f', code: 'KeyF', metaKey: true }))?.combo).toBe('mod+f');
+    // Another layout's letter on the same key still opens it.
+    expect(comboOf(ev({ key: 'ф', code: 'KeyF', metaKey: true }))?.combo).toBe('mod+f');
+    expect(comboOf(ev({ key: 'f', code: 'KeyF', ctrlKey: true }))).toBeNull();
+    expect(comboOf(ev({ key: 'f', code: 'KeyF', metaKey: true, ctrlKey: true }))).toBeNull();
+    expect(comboOf(ev({ key: 'ƒ', code: 'KeyF', metaKey: true, altKey: true }))).toBeNull();
+  });
+
+  it('is taken from the terminals; ⌃F stays theirs', () => {
+    expect(terminalTakesKey(ev({ key: 'f', code: 'KeyF', metaKey: true }))).toBe(false);
+    expect(taskTerminalTakesKey(ev({ key: 'f', code: 'KeyF', metaKey: true }))).toBe(false);
+    expect(terminalTakesKey(ev({ key: 'f', code: 'KeyF', ctrlKey: true }))).toBe(true);
+    expect(SHORTCUTS.find((s) => s.combo === 'mod+f')?.keys).toBe('⌘F');
   });
 });
 
@@ -547,10 +565,10 @@ describe('⇧⌘C: Comment in the transcript, Copy Full Path in the Editor (#456
 });
 
 describe('⌘F and ⇧⌘F in the Review Guide (#413)', () => {
-  it('are documented, ⌘F is free app-wide, and ⇧⌘F stays Find in Files outside the guide', () => {
+  it('are documented, ⌘F is the task filter app-wide (#493), and ⇧⌘F stays Find in Files outside the guide', () => {
     expect(SHORTCUTS.find((s) => s.combo === 'guide mod+f')?.keys).toBe('⌘F');
     expect(SHORTCUTS.find((s) => s.combo === 'guide mod+shift+f')?.keys).toBe('⇧⌘F');
-    expect(comboOf(ev({ key: 'f', code: 'KeyF', metaKey: true }))).toBeNull();
+    expect(comboOf(ev({ key: 'f', code: 'KeyF', metaKey: true }))?.combo).toBe('mod+f');
     expect(comboOf(ev({ key: 'F', code: 'KeyF', metaKey: true, shiftKey: true }))?.combo).toBe('mod+shift+f');
   });
 });
