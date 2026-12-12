@@ -530,7 +530,8 @@ function QuestionBody({
   ) : null;
 
   if (single) {
-    // The question and its plan scroll; the options stay at the foot.
+    // The question and its plan scroll; the options stay at the foot, and
+    // scroll on their own when they do not fit (#499, promptCard.css).
     const answersAs = reviseLabel(first.options.map((o) => o.label));
     const sendComments =
       comments.length > 0 && path !== null ? (
@@ -587,11 +588,17 @@ function QuestionText({ text, multi = false }: { text: string; multi?: boolean }
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [cut, setCut] = useState(false);
+  const [wraps, setWraps] = useState(false);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || open) return;
-    const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    const measure = () => {
+      setCut(el.scrollHeight > el.clientHeight + 1);
+      // More than one line: a squeezed card keeps two of them in view, not one (#499).
+      const line = parseFloat(getComputedStyle(el.firstElementChild ?? el).lineHeight);
+      setWraps(Number.isFinite(line) && el.scrollHeight > line * 1.5);
+    };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
@@ -600,7 +607,7 @@ function QuestionText({ text, multi = false }: { text: string; multi?: boolean }
   }, [text, open]);
 
   return (
-    <div className="tx-prompt-q pc-q">
+    <div className="tx-prompt-q pc-q" data-wraps={wraps ? '' : undefined}>
       <div ref={ref} className={open ? 'pc-q-text' : 'pc-q-text pc-q-clamp'}>
         <Markdown text={text} />
       </div>

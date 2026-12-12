@@ -104,9 +104,21 @@
 .pc-note { margin-top: 6px; font-size: var(--fs-sm); color: var(--muted); }
 .pc-note-warn { color: var(--warn); }
 
-/* --- the card's frame (#272) ------------------------------------------------
+/* --- the card's frame (#272, #499) -----------------------------------------
    Head, then the body (question, plan, comments), which scrolls, then the
-   foot (the answers and the notes), which never scrolls away. */
+   foot (the answers and the notes), which never scrolls away.
+
+   The card is capped (40% of the pane, 60% with a plan), and the answers may
+   not fit in it: three options with long descriptions are taller than the
+   whole card in a short pane. Before #499 the foot was one box that never
+   shrank, so it squeezed the body to 0px and the card's overflow clipped the
+   rest, with nothing to scroll. Now the foot draws no box (display: contents),
+   so its parts are the card's own rows, and when they do not fit:
+   1. the body gives way first, as it always did, down to its floor: the
+      question's first two lines (one, if that is all it has);
+   2. then the options, their own scroller, down to one option's height;
+   3. the submit row and the notes never shrink: they stay pinned.
+   Whenever the answers fit, nothing here changes how the card looked. */
 .tx-prompt-head:not(:has(.pc-waited)) > .btn { margin-left: auto; }
 .pc-subject { font-size: var(--fs-xs); color: var(--warn); }
 /* --faint on --prompt-bg: 5.67 / 5.56. */
@@ -116,13 +128,34 @@
   font-size: var(--fs-xs);
   color: var(--faint);
 }
+/* Shrinks a thousand times as readily as the options (weighted by size, as
+   flex shrinks), so it gives way first. */
 .pc-body {
-  flex: 1 1 auto;
+  flex: 1 1000 auto;
   min-height: 0;
   overflow: auto;
 }
-.pc-foot { flex: none; padding-top: 2px; }
-.pc-foot > .pc-options { margin-top: 10px; }
+/* The floor: .pc-q's 4px margin and the question's first line, or its first
+   two when it has more (QuestionText measures it: data-wraps), each a 1.55
+   line of --fs-md. Never more than the question holds, so it never adds
+   space: one line is 26.5px of a 32.5px body, two are 49px of 55px. CSS has
+   no min(content, two lines) for a scroller, hence the attribute. */
+.pc-body:has(> .pc-q) { min-height: calc(var(--fs-md) * 1.55 + 4px); }
+.pc-body:has(> .pc-q[data-wraps]) { min-height: calc(var(--fs-md) * 1.55 * 2 + 4px); }
+.pc-foot { display: contents; }
+/* The 2px the foot's box had above its first row. */
+.pc-foot::before { content: ''; flex: none; height: 2px; }
+.pc-foot > * { flex: none; }
+/* The answers. Floor: an option without a description, 7px padding and a
+   1px edge each side round one 1.5 line (37.75px), less 2px so it never adds
+   space either. A focused option is scrolled into view by the browser, and
+   its ring is inset (-2px), so the scroller's edge never clips it. */
+.pc-foot > .pc-options {
+  flex: 0 1 auto;
+  min-height: calc(var(--fs-md) * 1.5 + 14px);
+  overflow: auto;
+  margin-top: 10px;
+}
 
 /* --- the question: regular weight, markdown, three lines then Show All ---- */
 .pc-q { font-weight: 400; color: var(--text); }
