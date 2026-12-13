@@ -595,9 +595,10 @@ function QuestionText({ text, multi = false }: { text: string; multi?: boolean }
     if (!el || open) return;
     const measure = () => {
       setCut(el.scrollHeight > el.clientHeight + 1);
-      // More than one line: a squeezed card keeps two of them in view, not one (#499).
+      // Two lines or more: a squeezed card keeps two of them in view, not one
+      // (#499). Not a taller single line, such as a heading (about 1.7 lines).
       const line = parseFloat(getComputedStyle(el.firstElementChild ?? el).lineHeight);
-      setWraps(Number.isFinite(line) && el.scrollHeight > line * 1.5);
+      setWraps(Number.isFinite(line) && el.scrollHeight >= line * 1.9);
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;

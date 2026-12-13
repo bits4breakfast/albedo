@@ -95,9 +95,12 @@ function rule(selector: string): CSSStyleDeclaration {
 }
 
 describe('the card never clips what it cannot scroll to (#499)', () => {
-  it('the card scrolls as the last resort, instead of hiding what overflows', () => {
+  it('the card scrolls down as the last resort, instead of hiding what overflows, and never sideways', () => {
     const card = show(ask());
-    expect(getComputedStyle(card).overflow).toBe('auto');
+    // Vertical: auto. Horizontal: hidden, so a head wider than a narrow pane
+    // never gives every card a sideways scrollbar (review of #500).
+    expect(getComputedStyle(card).overflow).toBe('hidden auto');
+    expect(rule('.tx-prompt').overflow).toBe('hidden auto');
   });
 
   it('the foot draws no box, so its options, submit row and notes are rows of the card', () => {
@@ -115,7 +118,7 @@ describe('the card never clips what it cannot scroll to (#499)', () => {
     const cs = getComputedStyle(options);
     expect(cs.overflow).toBe('auto');
     expect(cs.flexShrink).toBe('1');
-    expect(rule('.pc-foot > .pc-options').minHeight).toBe('calc(var(--fs-md) * 1.5 + 14px)');
+    expect(rule('.pc-foot > .pc-options').minHeight).toBe('calc(round(down, var(--fs-md) * 1.5, 1px) + 16px)');
   });
 
   it('the submit row and the notes never shrink: they stay pinned', () => {
@@ -134,8 +137,14 @@ describe('the card never clips what it cannot scroll to (#499)', () => {
   });
 
   it('the body keeps the question’s first line, or its first two when it has more', () => {
-    expect(rule('.pc-body:has(> .pc-q)').minHeight).toBe('calc(var(--fs-md) * 1.55 + 4px)');
-    expect(rule('.pc-body:has(> .pc-q[data-wraps])').minHeight).toBe('calc(var(--fs-md) * 1.55 * 2 + 4px)');
+    const floor = rule('.pc-body:has(> .pc-q)');
+    expect(floor.minHeight).toBe('calc(round(down, var(--fs-md) * 1.55, 1px) * var(--pc-q-lines) + 4px + var(--pc-q-tail))');
+    expect(floor.getPropertyValue('--pc-q-lines').trim()).toBe('1');
+    expect(floor.getPropertyValue('--pc-q-tail').trim()).toBe('0px');
+    expect(rule('.pc-body:has(> .pc-q[data-wraps])').getPropertyValue('--pc-q-lines').trim()).toBe('2');
+    // A closing paragraph's 6px (.pc-q .tx-md-p) is part of the floor only when there is one.
+    expect(rule('.pc-body:has(> .pc-q .tx-md > .tx-md-p:last-child)').getPropertyValue('--pc-q-tail').trim()).toBe('6px');
+    expect(rule('.pc-q .tx-md-p').marginBottom).toBe('6px');
     // The question the floor is measured on is the body's own child.
     const card = show(ask());
     expect(card.querySelector('.pc-body > .pc-q')).not.toBeNull();
@@ -165,6 +174,12 @@ describe('QuestionText marks a question longer than one line (#499)', () => {
 
   it('one line: no mark, so the floor is one line and adds no space', () => {
     laidOut(22.475);
+    const card = show(ask());
+    expect(card.querySelector('.pc-q')!.hasAttribute('data-wraps')).toBe(false);
+  });
+
+  it('one taller line, a heading (about 1.7 lines): no mark, or the card would grow', () => {
+    laidOut(38);
     const card = show(ask());
     expect(card.querySelector('.pc-q')!.hasAttribute('data-wraps')).toBe(false);
   });

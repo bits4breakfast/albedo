@@ -2091,8 +2091,9 @@ ol.tx-md-list { list-style-type: decimal; }
      #272, #499). Each of those keeps a floor, and in a pane too short for even
      the floors the card itself scrolls, the last resort: `hidden` here once
      clipped what no one could scroll to (#499). Whenever the rows fit, it has
-     nothing to scroll and draws no scrollbar. */
-  overflow: auto;
+     nothing to scroll and draws no scrollbar. Down only: a head wider than a
+     narrow pane is clipped as before, never scrolled sideways. */
+  overflow: hidden auto;
 }
 /* A plan to read: the card takes more of the pane while it waits on it. */
 .tx-prompt:has(.pc-doc) { max-height: 60%; }

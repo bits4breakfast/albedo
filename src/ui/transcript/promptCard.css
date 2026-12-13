@@ -135,24 +135,34 @@
   min-height: 0;
   overflow: auto;
 }
-/* The floor: .pc-q's 4px margin and the question's first line, or its first
-   two when it has more (QuestionText measures it: data-wraps), each a 1.55
-   line of --fs-md. Never more than the question holds, so it never adds
-   space: one line is 26.5px of a 32.5px body, two are 49px of 55px. CSS has
-   no min(content, two lines) for a scroller, hence the attribute. */
-.pc-body:has(> .pc-q) { min-height: calc(var(--fs-md) * 1.55 + 4px); }
-.pc-body:has(> .pc-q[data-wraps]) { min-height: calc(var(--fs-md) * 1.55 * 2 + 4px); }
+/* The floor: .pc-q's 4px margin, the question's first line, or its first
+   two when it has more (QuestionText measures it: data-wraps), and the 6px
+   under a closing paragraph (.pc-q .tx-md-p) when it has one. Exactly what
+   that much of the question takes, so it never adds space and a squeezed
+   body has no blank to scroll. A line is --fs-md × 1.55 rounded down to a
+   whole pixel, as WebKit (the app's engine) lays it out: 22px, so one line
+   is 32px and two 54px (Chrome, which keeps 22.475px, gets 32.5 and 55).
+   CSS has no min(content, two lines) for a scroller, hence the attribute. */
+.pc-body:has(> .pc-q) {
+  --pc-q-lines: 1;
+  --pc-q-tail: 0px;
+  min-height: calc(round(down, var(--fs-md) * 1.55, 1px) * var(--pc-q-lines) + 4px + var(--pc-q-tail));
+}
+.pc-body:has(> .pc-q[data-wraps]) { --pc-q-lines: 2; }
+.pc-body:has(> .pc-q .tx-md > .tx-md-p:last-child) { --pc-q-tail: 6px; }
 .pc-foot { display: contents; }
 /* The 2px the foot's box had above its first row. */
 .pc-foot::before { content: ''; flex: none; height: 2px; }
 .pc-foot > * { flex: none; }
-/* The answers. Floor: an option without a description, 7px padding and a
-   1px edge each side round one 1.5 line (37.75px), less 2px so it never adds
-   space either. A focused option is scrolled into view by the browser, and
-   its ring is inset (-2px), so the scroller's edge never clips it. */
+/* The answers. Floor: one option without a description, 7px padding and a
+   1px edge each side round one 1.5 line of --fs-md, rounded down to a whole
+   pixel as WebKit lays it out (37px; Chrome 37.75px), so short options
+   never scroll and never gain space. A focused option is scrolled into view
+   by the browser, and its ring is inset (-2px), so the scroller's edge never
+   clips it. */
 .pc-foot > .pc-options {
   flex: 0 1 auto;
-  min-height: calc(var(--fs-md) * 1.5 + 14px);
+  min-height: calc(round(down, var(--fs-md) * 1.5, 1px) + 16px);
   overflow: auto;
   margin-top: 10px;
 }
