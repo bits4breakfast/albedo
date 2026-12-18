@@ -2086,9 +2086,14 @@ ol.tx-md-list { list-style-type: decimal; }
   border: 1px solid var(--prompt-line);
   border-radius: var(--radius-lg);
   max-height: 40%;
-  /* The body scrolls (.pc-body); the head and the answers (.pc-foot) never
-     scroll away (promptCard.css, #272). */
-  overflow: hidden;
+  /* The body scrolls (.pc-body), and so do the options when they do not fit;
+     the head, the submit row and the notes never scroll away (promptCard.css,
+     #272, #499). Each of those keeps a floor, and in a pane too short for even
+     the floors the card itself scrolls, the last resort: `hidden` here once
+     clipped what no one could scroll to (#499). Whenever the rows fit, it has
+     nothing to scroll and draws no scrollbar. Down only: a head wider than a
+     narrow pane is clipped as before, never scrolled sideways. */
+  overflow: hidden auto;
 }
 /* A plan to read: the card takes more of the pane while it waits on it. */
 .tx-prompt:has(.pc-doc) { max-height: 60%; }
