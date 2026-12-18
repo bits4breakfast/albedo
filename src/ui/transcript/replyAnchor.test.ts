@@ -101,4 +101,18 @@ describe('promptAfter (#504)', () => {
     const result = row('tool_result', { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu' }] } });
     expect(promptAfter([before, reply, side, result], reply.id)).toBe(false);
   });
+  it('is not a user row nobody typed: a task notification, a scheduled prompt, a note, a summary', () => {
+    const reply = text('end_turn');
+    const notice = row('user', {
+      type: 'user',
+      origin: { kind: 'task-notification' },
+      message: { role: 'user', content: '<task-notification>\n<status>completed</status>\n</task-notification>' },
+    });
+    const scheduled = row('user', { type: 'user', isMeta: true, promptSource: 'system', turnOrigin: 'scheduled', message: { role: 'user', content: 'check the build' } });
+    const note = row('user', { type: 'user', isMeta: true, message: { role: 'user', content: '[a note for the model]' } });
+    const peer = row('user', { type: 'user', message: { role: 'user', content: '<cross-session-message from="t">hi</cross-session-message>' } });
+    const summary = row('user', { type: 'user', isCompactSummary: true, message: { role: 'user', content: 'summary' } });
+    expect(promptAfter([reply, notice, scheduled, note, peer, summary], reply.id)).toBe(false);
+    expect(promptAfter([reply, notice, scheduled, note, peer, summary, prompt()], reply.id)).toBe(true);
+  });
 });

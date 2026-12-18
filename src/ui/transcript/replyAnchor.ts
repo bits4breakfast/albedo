@@ -16,11 +16,11 @@
  * a local command's output -- leave it the latest reply. Anything that starts
  * more work (a prompt, a tool call) means there is no reply at the end.
  *
- * Pure, and reads no line format itself: `turnEdgeOf` and `apiErrorOf` are
- * the adapter's.
+ * Pure, and reads no line format itself: `turnEdgeOf`, `apiErrorOf` and
+ * `isTypedPrompt` are the adapter's.
  */
 
-import { apiErrorOf, turnEdgeOf } from '../../capture';
+import { apiErrorOf, isTypedPrompt, turnEdgeOf } from '../../capture';
 import type { Message } from '../../types';
 
 /** Space left above the reply's first row when the view stops at it. */
@@ -60,16 +60,19 @@ export function latestReply(messages: readonly Message[]): Reply | null {
 }
 
 /**
- * Whether a row from the user's side -- a prompt typed in the terminal, a
- * message released from the outbox -- was written after row `id`: a new turn
- * has started below it: a main-session `user` row (a tool's result has a
- * role of its own, and a subagent's rows are not the user's).
+ * Whether a prompt a person wrote -- typed in the terminal, a message
+ * released from the outbox -- was written after row `id`: a main-session
+ * `user` row that `isTypedPrompt` says someone wrote. Not every `user` row:
+ * a task notification, a /loop's scheduled prompt, a harness note, another
+ * session's message or a compaction summary is nobody's prompt, and must
+ * not take a reader away from the reply they are reading. (A tool's result
+ * has a role of its own, and a subagent's rows are not the user's.)
  */
 export function promptAfter(messages: readonly Message[], id: number): boolean {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
     if (m.id === id) return false;
-    if (m.agentId === null && m.role === 'user') return true;
+    if (m.agentId === null && m.role === 'user' && isTypedPrompt(m.rawJson)) return true;
   }
   return false;
 }

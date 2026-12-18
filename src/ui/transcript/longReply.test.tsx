@@ -113,6 +113,13 @@ const toolCall = () =>
   );
 /** Claude Code's lines after a reply: not drawn (turn_duration), and drawn (a local command's output). */
 const turnEnd = () => push('system', { type: 'system', subtype: 'turn_duration', durationMs: 4000 }, '');
+/** User lines nobody typed: a background task's end, and a /loop's re-sent prompt. */
+const taskNotification = () => {
+  const text = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
+  return push('user', { type: 'user', origin: { kind: 'task-notification' }, promptSource: 'system', message: { role: 'user', content: text } }, text);
+};
+const scheduledPrompt = (text = 'check the build') =>
+  push('user', { type: 'user', isMeta: true, promptSource: 'system', turnOrigin: 'scheduled', message: { role: 'user', content: text } }, text);
 const sysNote = (text = 'Compacted the conversation') => push('system', { type: 'system', subtype: 'informational', content: text }, text);
 
 /** Ten rows of history, ending mid-turn: a prompt and a tool call. */
@@ -544,6 +551,66 @@ describe('a new prompt below a reply the view is held at (#504)', () => {
     const call = toolCall();
     await arrive(call);
     expect(atEnd()).toBe(true);
+  });
+
+  it.each([
+    ['a task notification', () => taskNotification()],
+    ['a /loop\'s scheduled prompt', () => scheduledPrompt()],
+  ])('%s, which nobody typed, does not move the view; a prompt typed after it does', async (_, write) => {
+    history();
+    await open();
+    const reply = say('end_turn', 1500);
+    turnEnd();
+    await arrive(reply);
+    const at = startOf(reply);
+    expect(scroller().scrollTop).toBe(at);
+
+    const row = write();
+    await arrive(row);
+    expect(scroller().scrollTop).toBe(at);
+    expect(pillShown()).toBe(true);
+
+    const typed = prompt('and one more thing');
+    await arrive(typed);
+    expect(atEnd()).toBe(true);
+    expect(pillShown()).toBe(false);
+  });
+
+  it('typed while the pane is hidden: shown again, the view is at the end and follows', async () => {
+    history();
+    await open();
+    const reply = say('end_turn', 1500);
+    turnEnd();
+    await arrive(reply);
+    expect(scroller().scrollTop).toBe(startOf(reply));
+    view = 0;
+    frames();
+
+    const typed = prompt('and one more thing');
+    await arrive(typed);
+    view = 600;
+    frames();
+    expect(atEnd()).toBe(true);
+    expect(pillShown()).toBe(false);
+    const call = toolCall();
+    await arrive(call);
+    expect(atEnd()).toBe(true);
+  });
+
+  it('held while hidden with nothing typed: shown again, the view is still at the reply', async () => {
+    history();
+    await open();
+    const reply = say('end_turn', 1500);
+    turnEnd();
+    await arrive(reply);
+    view = 0;
+    frames();
+    const notice = taskNotification();
+    await arrive(notice);
+    view = 600;
+    frames();
+    expect(scroller().scrollTop).toBe(startOf(reply));
+    expect(pillShown()).toBe(true);
   });
 
   it('once you have scrolled within the reply yourself, the view stays yours', async () => {

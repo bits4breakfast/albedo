@@ -162,6 +162,15 @@ export function TranscriptPane({
     pinRef.current?.observer?.disconnect();
     pinRef.current = null;
   }, []);
+  /**
+   * Whether the reader was following when the pane went away (another tab
+   * showing); null while it is on screen. Read at the moment it hides,
+   * because a scroll event on the way back in can report "not at the
+   * bottom" (the rows that arrived meanwhile) before the show runs. Kept
+   * here, not in the effect that shows the pane, so a hold a prompt
+   * releases while hidden is honoured on show.
+   */
+  const followingWhenHiddenRef = useRef<boolean | null>(null);
 
   const selectorKey = `${taskId ?? ''}|${sessionId ?? ''}`;
 
@@ -509,6 +518,9 @@ export function TranscriptPane({
       unpin();
       followingRef.current = true;
       setFollowing(true);
+      // Hidden: the write below does nothing, and the show reads the
+      // following it captured as the pane hid (off: the view was held).
+      if (followingWhenHiddenRef.current !== null) followingWhenHiddenRef.current = true;
       el.scrollTop = el.scrollHeight;
       pendingScrollRef.current = null;
       return;
@@ -548,17 +560,15 @@ export function TranscriptPane({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    // Whether the reader was following when the pane went away. Read at the
-    // moment it hides, because a scroll event on the way back in can report
-    // "not at the bottom" (the rows that arrived meanwhile) before this runs.
-    let followingWhenHidden: boolean | null = null;
+    // Each observer starts from nothing captured, as the local it was did.
+    followingWhenHiddenRef.current = null;
     const ro = new ResizeObserver(() => {
       if (el.clientHeight === 0) {
-        followingWhenHidden ??= followingRef.current;
+        followingWhenHiddenRef.current ??= followingRef.current;
         return;
       }
-      const follow = followingWhenHidden ?? followingRef.current;
-      followingWhenHidden = null;
+      const follow = followingWhenHiddenRef.current ?? followingRef.current;
+      followingWhenHiddenRef.current = null;
       if (!follow) return;
       // A reply that arrived while the pane was hidden is placed now. As a
       // reader who was following: a scroll event on the way back in may
