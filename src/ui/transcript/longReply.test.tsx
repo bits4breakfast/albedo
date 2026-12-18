@@ -36,6 +36,14 @@ vi.mock('../Terminal', () => ({
 }));
 vi.mock('../BackgroundWork', () => ({ useBackgroundWork: () => [], backgroundShown: () => [] }));
 vi.mock('./OverlayScrollbar', () => ({ default: () => null }));
+/** A row with this body draws nothing, as a row whose content is empty does. */
+const UNDRAWN = '<undrawn>';
+vi.mock('./MessageRow', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./MessageRow')>();
+  const Row: typeof real.MemoMessageRow = ((props: Parameters<typeof real.MessageRow>[0]) =>
+    props.message.body === UNDRAWN ? null : <real.MemoMessageRow {...props} />) as unknown as typeof real.MemoMessageRow;
+  return { ...real, MemoMessageRow: Row };
+});
 
 /** The database: rows in id order, which is also time order here. */
 const db: Message[] = [];
@@ -251,8 +259,8 @@ const rowEl = (m: Message) => scroller().querySelector(`[data-message-id="${m.id
 /** Where the view stops for a reply: its first row, 12px below the top. */
 const startOf = (m: Message) => offsetOf(rowEl(m)) - 12;
 
-function Pane({ status = 'running', seenAt }: { status?: TaskStatus; seenAt?: number | null }) {
-  return <TranscriptPane taskId={1} sessionId="s1" status={status} seenAt={seenAt} />;
+function Pane({ status = 'running', seenAt, sessionId = 's1' }: { status?: TaskStatus; seenAt?: number | null; sessionId?: string }) {
+  return <TranscriptPane taskId={1} sessionId={sessionId} status={status} seenAt={seenAt} />;
 }
 
 async function open(props: { status?: TaskStatus; seenAt?: number | null } = {}) {
@@ -451,6 +459,132 @@ describe('a reply arriving while you follow the end (#504)', () => {
     frames();
     expect(scroller().scrollTop).toBe(startOf(reply));
     expect(pillShown()).toBe(true);
+  });
+
+  it('arriving while hidden, it is placed even when a scroll event on the way back in comes first', async () => {
+    history();
+    await open();
+    view = 0;
+    frames();
+    const reply = say('end_turn', 1500);
+    turnEnd();
+    await arrive(reply);
+    // WebKit can fire `scroll` as the pane comes back, before its
+    // ResizeObserver runs: the view is short of the new end then.
+    view = 600;
+    scrollPending.add(scroller());
+    frames();
+    expect(scroller().scrollTop).toBe(startOf(reply));
+    expect(pillShown()).toBe(true);
+  });
+
+  it('one that fit, then grew in a later step while you still follow the end: placed then', async () => {
+    history();
+    await open();
+    const first = say('end_turn', 200, 'the start of it');
+    await arrive(first);
+    expect(atEnd()).toBe(true);
+
+    const rest = say('end_turn', 1500, 'and much more');
+    turnEnd();
+    await arrive(rest);
+    expect(scroller().scrollTop).toBe(startOf(first));
+    expect(pillShown()).toBe(true);
+  });
+
+  it('one that fit and grew after you scrolled away from the end: never placed', async () => {
+    history();
+    const r = await open();
+    const first = say('end_turn', 200, 'the start of it');
+    await arrive(first);
+    expect(atEnd()).toBe(true);
+    act(() => {
+      scroller().scrollTop = 100;
+    });
+    frames();
+
+    const rest = say('end_turn', 1500, 'and much more');
+    await arrive(rest);
+    expect(scroller().scrollTop).toBe(100);
+    // Back down to the end yourself: it stays there.
+    act(() => {
+      scroller().scrollTop = scroller().scrollHeight;
+    });
+    frames();
+    r.rerender(<Pane status="idle" />);
+    frames();
+    expect(atEnd()).toBe(true);
+  });
+
+  it('whose first text row draws nothing: the view stops at its first row drawn', async () => {
+    history();
+    await open();
+    const empty = say('end_turn', 0, UNDRAWN);
+    const text = say('end_turn', 1500);
+    await arrive(text);
+    expect(rowEl(empty)).toBeNull();
+    expect(scroller().scrollTop).toBe(startOf(text));
+    expect(pillShown()).toBe(true);
+  });
+});
+
+describe('a new prompt below a reply the view is held at (#504)', () => {
+  it('typed in the terminal or released from the outbox: the hold ends, and the view follows the turn', async () => {
+    history();
+    await open();
+    const reply = say('end_turn', 1500);
+    turnEnd();
+    await arrive(reply);
+    expect(scroller().scrollTop).toBe(startOf(reply));
+
+    const typed = prompt('and one more thing');
+    await arrive(typed);
+    expect(atEnd()).toBe(true);
+    expect(pillShown()).toBe(false);
+    const call = toolCall();
+    await arrive(call);
+    expect(atEnd()).toBe(true);
+  });
+
+  it('once you have scrolled within the reply yourself, the view stays yours', async () => {
+    history();
+    await open();
+    const reply = say('end_turn', 1500);
+    await arrive(reply);
+    const at = startOf(reply) + 200;
+    act(() => {
+      scroller().scrollTop = at;
+    });
+    frames();
+
+    const typed = prompt('and one more thing');
+    await arrive(typed);
+    expect(scroller().scrollTop).toBe(at);
+    expect(pillShown()).toBe(true);
+  });
+});
+
+describe('the pane switching session on the same task (#504)', () => {
+  it('/clear or /resume does not place a reply already dealt with again', async () => {
+    history();
+    // Opened before the reply was written: App's seenAt can still say so.
+    const seenAt = T0;
+    const r = await open({ seenAt });
+    const reply = say('end_turn', 1500);
+    turnEnd();
+    await arrive(reply);
+    expect(scroller().scrollTop).toBe(startOf(reply));
+    // Read it, then down to the end.
+    fireEvent.click(screen.getByRole('button', { name: /Latest/ }));
+    frames();
+    expect(atEnd()).toBe(true);
+
+    // The task moves to another session; the task-scoped window still holds the reply.
+    r.rerender(<Pane seenAt={seenAt} sessionId="s2" />);
+    await waitFor(() => expect(rowEl(reply)).not.toBeNull());
+    frames();
+    expect(atEnd()).toBe(true);
+    expect(pillShown()).toBe(false);
   });
 });
 

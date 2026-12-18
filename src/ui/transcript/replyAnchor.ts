@@ -27,8 +27,14 @@ import type { Message } from '../../types';
 export const REPLY_MARGIN_PX = 12;
 
 export interface Reply {
-  /** Its first drawn row: where the view stops. */
+  /** Its first text row: where the view stops, and what names the reply. */
   firstId: number;
+  /**
+   * Its rows in order, thinking left out. The view stops at the first one
+   * drawn (a text row with nothing in it draws nothing); the last tells a
+   * reply that grew since it was judged.
+   */
+  ids: number[];
   /** When its first row was written, to tell a reply seen from one not yet. */
   ts: number;
 }
@@ -36,6 +42,7 @@ export interface Reply {
 /** The reply that ended the latest turn, when nothing has started since; else null. */
 export function latestReply(messages: readonly Message[]): Reply | null {
   let first: Message | null = null;
+  const ids: number[] = [];
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
     // A subagent's rows share the session; they are not the reply.
@@ -47,8 +54,24 @@ export function latestReply(messages: readonly Message[]): Reply | null {
     if (m.toolName === 'thinking') continue;
     if (apiErrorOf(m.rawJson) !== null) break;
     first = m;
+    ids.unshift(m.id);
   }
-  return first ? { firstId: first.id, ts: first.ts } : null;
+  return first ? { firstId: first.id, ids, ts: first.ts } : null;
+}
+
+/**
+ * Whether a row from the user's side -- a prompt typed in the terminal, a
+ * message released from the outbox -- was written after row `id`: a new turn
+ * has started below it: a main-session `user` row (a tool's result has a
+ * role of its own, and a subagent's rows are not the user's).
+ */
+export function promptAfter(messages: readonly Message[], id: number): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.id === id) return false;
+    if (m.agentId === null && m.role === 'user') return true;
+  }
+  return false;
 }
 
 /**

@@ -23,7 +23,7 @@ import { commandEchoLanded, commandLanded, echoIsQueued, echoLanded, isCompactCo
 import { CommandEchoRow } from './CommandEchoRow';
 import { onNotDelivered, startDeliveryWatch } from './delivery';
 import OverlayScrollbar from './OverlayScrollbar';
-import { latestReply, REPLY_MARGIN_PX, replyUnseen, topInScroller } from './replyAnchor';
+import { latestReply, promptAfter, REPLY_MARGIN_PX, replyUnseen, topInScroller } from './replyAnchor';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Message, TaskStatus } from '../../types';
@@ -137,6 +137,15 @@ export function TranscriptPane({
      (`openSeenAtRef`, `seenAt` as the pane opened).
   */
   const replyDoneRef = useRef<number | null | undefined>(undefined);
+  /**
+   * The reply last judged to fit, and its last row then. Claude Code can
+   * write its rows over more than one step; if it grows while the reader
+   * still follows the end, it is judged again. Cleared once they leave the
+   * end: a reply they scrolled away from is never placed.
+   */
+  const fitRef = useRef<{ firstId: number; lastId: number } | null>(null);
+  /** The task the pane last reset for: a session switch within it is not an open. */
+  const resetTaskRef = useRef<number | null | undefined>(undefined);
   /** The first window load since the pane opened on this session has landed. */
   const openLoadedRef = useRef(false);
   const seenAtRef = useRef(seenAt);
@@ -166,11 +175,18 @@ export function TranscriptPane({
     followingRef.current = true;
     setFollowing(true);
     pendingScrollRef.current = 'bottom';
+    unpin();
+    // The same task on another session (/clear, /resume, a SessionStart
+    // correction): the window is task-scoped, so the reload holds the reply
+    // already dealt with here, and it must not be placed again.
+    const sameTask = taskId !== null && resetTaskRef.current === taskId;
+    resetTaskRef.current = taskId;
+    if (sameTask && replyDoneRef.current !== undefined) return;
     replyDoneRef.current = undefined;
+    fitRef.current = null;
     openLoadedRef.current = false;
     openSeenAtRef.current = seenAtRef.current;
-    unpin();
-  }, [selectorKey, unpin]);
+  }, [selectorKey, taskId, unpin]);
 
   /*
      Window query. `taskId` alone is not merely sufficient, it is strictly more
@@ -358,6 +374,8 @@ export function TranscriptPane({
   const reply = useMemo(() => latestReply(messages), [messages]);
   const replyRef = useRef(reply);
   replyRef.current = reply;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
 
   /** Put the view at `top`, a reply's start (row `id`), and hold it there. */
   const pinReply = useCallback(
@@ -395,6 +413,9 @@ export function TranscriptPane({
      moved; the reply counts as placed either way, so it is never placed
      later. Returns whether the view was put at the reply.
 
+     A reply judged to fit is judged again if more of its rows arrive while
+     the reader still follows the end; never once they have left it.
+
      Hidden (another tab): nothing can be measured, so the reply waits,
      unplaced, until the pane is shown again.
   */
@@ -410,22 +431,42 @@ export function TranscriptPane({
           replyDoneRef.current = r?.firstId ?? null;
           return false;
         }
-      } else if (r === null || r.firstId === replyDoneRef.current) {
+      } else if (r === null) {
         return false;
+      } else if (r.firstId === replyDoneRef.current) {
+        // Dealt with. Only one that fitted, has grown since, and is still
+        // followed is looked at again.
+        const fit = fitRef.current;
+        if (fit === null || fit.firstId !== r.firstId) return false;
+        if (!followingRef.current) {
+          fitRef.current = null;
+          return false;
+        }
+        if (r.ids.at(-1) === fit.lastId) return false;
       }
       if (r === null) return false;
+      fitRef.current = null;
       if (!followingRef.current) {
         replyDoneRef.current = r.firstId;
         return false;
       }
       if (el.clientHeight === 0) return false;
-      const row = el.querySelector<HTMLElement>(`[data-message-id="${r.firstId}"]`);
       replyDoneRef.current = r.firstId;
-      if (!row) return false;
-      const top = Math.max(0, topInScroller(el, row) - REPLY_MARGIN_PX);
+      // Its first row drawn: a text row with nothing in it draws nothing.
+      let row: HTMLElement | null = null;
+      let rowId = r.firstId;
+      for (const id of r.ids) {
+        row = el.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
+        rowId = id;
+        if (row) break;
+      }
+      const top = row ? Math.max(0, topInScroller(el, row) - REPLY_MARGIN_PX) : null;
       // It fits: following to the end shows its first line too.
-      if (top >= el.scrollHeight - el.clientHeight) return false;
-      pinReply(el, r.firstId, top);
+      if (top === null || top >= el.scrollHeight - el.clientHeight) {
+        fitRef.current = { firstId: r.firstId, lastId: r.ids.at(-1) ?? r.firstId };
+        return false;
+      }
+      pinReply(el, rowId, top);
       return true;
     },
     [pinReply],
@@ -458,6 +499,18 @@ export function TranscriptPane({
       anchorRef.current = null;
       pendingScrollRef.current = null;
       pageAppliedRef.current = false;
+      return;
+    }
+    // A prompt written below the reply the view is held at -- typed in the
+    // terminal, or released from the outbox -- starts a turn, and the view
+    // follows a running turn: it lets go and goes to the end, as Send does.
+    const pin = pinRef.current;
+    if (pin !== null && promptAfter(messagesRef.current, pin.id)) {
+      unpin();
+      followingRef.current = true;
+      setFollowing(true);
+      el.scrollTop = el.scrollHeight;
+      pendingScrollRef.current = null;
       return;
     }
     // Before following to the end: a long reply stops the view at its start.
@@ -507,7 +560,10 @@ export function TranscriptPane({
       const follow = followingWhenHidden ?? followingRef.current;
       followingWhenHidden = null;
       if (!follow) return;
-      // A reply that arrived while the pane was hidden is placed now.
+      // A reply that arrived while the pane was hidden is placed now. As a
+      // reader who was following: a scroll event on the way back in may
+      // already have said otherwise.
+      followingRef.current = true;
       if (placeReply(el)) return;
       el.scrollTop = el.scrollHeight;
       followingRef.current = true;
