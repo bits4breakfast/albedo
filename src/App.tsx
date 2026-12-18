@@ -1280,6 +1280,9 @@ export default function App() {
                       /* So the composer can hold a message rather than typing
                          it into a permission prompt. */
                       status={selected?.status ?? null}
+                      /* Read as the pane opens, before this task is marked
+                         seen: an unread long reply opens at its start (#504). */
+                      seenAt={selected?.seenAt}
                       /* The prompt is answered in the terminal; make sure it
                          is on screen, then give it the keyboard. */
                       composerAccessory={

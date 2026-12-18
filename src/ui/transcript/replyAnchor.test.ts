@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest';
+import type { Message } from '../../types';
+import { latestReply, replyUnseen } from './replyAnchor';
+
+let nextId = 1;
+function row(role: Message['role'], line: Record<string, unknown>, extra: Partial<Message> = {}): Message {
+  const id = nextId++;
+  return {
+    id,
+    taskId: 1,
+    sessionId: 's1',
+    seq: id * 100,
+    role,
+    toolName: null,
+    targetPath: null,
+    body: 'x',
+    rawJson: JSON.stringify(line),
+    agentId: null,
+    ts: 1000 + id,
+    ...extra,
+  };
+}
+const prompt = () => row('user', { type: 'user', message: { role: 'user', content: 'do it' } });
+const text = (stop: string | null) =>
+  row('assistant', { type: 'assistant', message: { id: 'm', content: [{ type: 'text', text: 'hi' }], stop_reason: stop } });
+const thinking = () =>
+  row(
+    'assistant',
+    { type: 'assistant', message: { id: 'm', content: [{ type: 'thinking', thinking: '' }], stop_reason: 'end_turn' } },
+    { toolName: 'thinking' },
+  );
+const toolUse = () =>
+  row('tool_use', { type: 'assistant', message: { id: 't', content: [{ type: 'tool_use', id: 'tu', name: 'Bash' }], stop_reason: 'tool_use' } });
+const turnEnd = () => row('system', { type: 'system', subtype: 'turn_duration', durationMs: 5 });
+
+describe('latestReply (#504)', () => {
+  it('is the text of the message that ended the turn, not the text between tool calls', () => {
+    const mid = text('tool_use');
+    const reply = text('end_turn');
+    expect(latestReply([prompt(), mid, toolUse(), reply])).toEqual({ firstId: reply.id, ts: reply.ts });
+  });
+
+  it('starts at the first text row of that message, after its thinking', () => {
+    const a = text('end_turn');
+    const b = text('end_turn');
+    expect(latestReply([prompt(), thinking(), a, b])?.firstId).toBe(a.id);
+  });
+
+  it('stays the latest reply with the turn end line and a subagent row after it', () => {
+    const reply = text('end_turn');
+    const side = text('end_turn');
+    side.agentId = 'agent-1';
+    expect(latestReply([prompt(), reply, turnEnd(), side])?.firstId).toBe(reply.id);
+  });
+
+  it('is none while the turn is still running, or once a new prompt is in', () => {
+    expect(latestReply([prompt(), text('tool_use')])).toBeNull();
+    expect(latestReply([prompt(), text('end_turn'), prompt()])).toBeNull();
+    expect(latestReply([prompt(), text('end_turn'), toolUse()])).toBeNull();
+    expect(latestReply([])).toBeNull();
+  });
+
+  it('is not an API error line', () => {
+    const err = row('assistant', {
+      type: 'assistant',
+      isApiErrorMessage: true,
+      message: { content: [{ type: 'text', text: 'API Error: overloaded' }], stop_reason: 'stop_sequence' },
+    });
+    expect(latestReply([prompt(), err])).toBeNull();
+  });
+});
+
+describe('replyUnseen (#504)', () => {
+  const reply = { firstId: 1, ts: 5_000 };
+  it('is unseen when the task was last open before it, or never', () => {
+    expect(replyUnseen(reply, 4_000)).toBe(true);
+    expect(replyUnseen(reply, null)).toBe(true);
+  });
+  it('is seen when the task was open after it, and when the pane was not told', () => {
+    expect(replyUnseen(reply, 5_000)).toBe(false);
+    expect(replyUnseen(reply, 9_000)).toBe(false);
+    expect(replyUnseen(reply, undefined)).toBe(false);
+  });
+});
