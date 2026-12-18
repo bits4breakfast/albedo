@@ -138,13 +138,13 @@ describe('the card never clips what it cannot scroll to (#499)', () => {
 
   it('the body keeps the question’s first line, or its first two when it has more', () => {
     const floor = rule('.pc-body:has(> .pc-q)');
-    expect(floor.minHeight).toBe('calc(round(down, var(--fs-md) * 1.55, 1px) * var(--pc-q-lines) + 4px + var(--pc-q-tail))');
+    expect(floor.minHeight).toBe('calc(round(down, var(--fs-md) * 1.55, 1px) * var(--pc-q-lines) + 4px)');
     expect(floor.getPropertyValue('--pc-q-lines').trim()).toBe('1');
-    expect(floor.getPropertyValue('--pc-q-tail').trim()).toBe('0px');
     expect(rule('.pc-body:has(> .pc-q[data-wraps])').getPropertyValue('--pc-q-lines').trim()).toBe('2');
-    // A closing paragraph's 6px (.pc-q .tx-md-p) is part of the floor only when there is one.
-    expect(rule('.pc-body:has(> .pc-q .tx-md > .tx-md-p:last-child)').getPropertyValue('--pc-q-tail').trim()).toBe('6px');
-    expect(rule('.pc-q .tx-md-p').marginBottom).toBe('6px');
+    // No closing paragraph's 6px: WebKit's clamp drops it when the paragraph
+    // holds inline code, so a floor counting it grew those cards (review of #500).
+    expect(floor.minHeight).not.toMatch(/tail|6px/);
+    expect([...style.sheet!.cssRules].some((r) => r instanceof CSSStyleRule && r.selectorText.includes('tx-md-p:last-child'))).toBe(false);
     // The question the floor is measured on is the body's own child.
     const card = show(ask());
     expect(card.querySelector('.pc-body > .pc-q')).not.toBeNull();

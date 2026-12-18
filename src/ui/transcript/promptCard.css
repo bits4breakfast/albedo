@@ -135,21 +135,20 @@
   min-height: 0;
   overflow: auto;
 }
-/* The floor: .pc-q's 4px margin, the question's first line, or its first
-   two when it has more (QuestionText measures it: data-wraps), and the 6px
-   under a closing paragraph (.pc-q .tx-md-p) when it has one. Exactly what
-   that much of the question takes, so it never adds space and a squeezed
-   body has no blank to scroll. A line is --fs-md × 1.55 rounded down to a
-   whole pixel, as WebKit (the app's engine) lays it out: 22px, so one line
-   is 32px and two 54px (Chrome, which keeps 22.475px, gets 32.5 and 55).
-   CSS has no min(content, two lines) for a scroller, hence the attribute. */
+/* The floor: .pc-q's 4px margin and the question's first line, or its first
+   two when it has more (QuestionText measures it: data-wraps). A line is
+   --fs-md × 1.55 rounded down to a whole pixel, as WebKit (the app's engine)
+   lays it out: 22px, so 26px for one line and 48px for two. Never more than
+   the question holds, so it never adds space. A closing paragraph's 6px is
+   left out on purpose: WebKit's line clamp drops it when the paragraph holds
+   inline code, so counting it grew those cards by 6px; the cost is that a
+   squeezed body may scroll up to 6px of blank. CSS has no min(content, two
+   lines) for a scroller, hence the attribute. */
 .pc-body:has(> .pc-q) {
   --pc-q-lines: 1;
-  --pc-q-tail: 0px;
-  min-height: calc(round(down, var(--fs-md) * 1.55, 1px) * var(--pc-q-lines) + 4px + var(--pc-q-tail));
+  min-height: calc(round(down, var(--fs-md) * 1.55, 1px) * var(--pc-q-lines) + 4px);
 }
 .pc-body:has(> .pc-q[data-wraps]) { --pc-q-lines: 2; }
-.pc-body:has(> .pc-q .tx-md > .tx-md-p:last-child) { --pc-q-tail: 6px; }
 .pc-foot { display: contents; }
 /* The 2px the foot's box had above its first row. */
 .pc-foot::before { content: ''; flex: none; height: 2px; }
