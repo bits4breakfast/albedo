@@ -1672,6 +1672,29 @@ export function turnEdgeOf(rawJson: string): 'prompt' | 'end' | null {
 }
 
 /**
+ * Whether a line is a prompt a person wrote: typed in the terminal (or a
+ * `!` command, a slash command), whether it started a turn at once or waited
+ * in Claude Code's queue first. What `turnEdgeOf` reads as `prompt` -- so not
+ * a meta line (a /loop's scheduled prompt, a harness note, another session's
+ * message), a compaction summary, a tool result, or a `<task-notification>` /
+ * `<agent-message>` / `<cross-session-message>` Claude Code put there
+ * (`isInjectedQueueText`) -- and, beyond that, never a line whose `origin`
+ * names anyone but a person, whatever its text says.
+ *
+ * Measured over the main-session `user` lines of the last three days here
+ * (Claude Code 2.1.30x): typed lines carry `origin.kind: "human"`
+ * (`promptSource` `typed` or `queued`); task notifications carry
+ * `origin.kind: "task-notification"`, not `isMeta`; another session's
+ * message `origin.kind: "peer"` with `isMeta`. `!` input and slash commands
+ * carry no `origin`. Read per line: callers keep to the main session's rows.
+ */
+export function isTypedPrompt(rawJson: string): boolean {
+  if (turnEdgeOf(rawJson) !== 'prompt') return false;
+  const origin = rowLine(rawJson)?.['origin'];
+  return origin === undefined || (isRecord(origin) && origin['kind'] === 'human');
+}
+
+/**
  * The API message an assistant line belongs to, and the output tokens its
  * usage reports. Claude Code writes one line per content block, each
  * repeating its message's `id` and `usage`, so a sum over a turn counts each

@@ -5,7 +5,8 @@
  * thousands of rows, so the pane holds a window anchored at the *end* of the
  * transcript and grows it backwards when the user scrolls up. New rows are
  * appended and followed only while the viewport is already at the bottom;
- * scrolling up to read is never interrupted.
+ * scrolling up to read is never interrupted. A reply too long to see whole
+ * is the exception: the view stops at its first line (#504, replyAnchor.ts).
  */
 
 import { foldPastes } from './pastedText';
@@ -22,6 +23,7 @@ import { commandEchoLanded, commandLanded, echoIsQueued, echoLanded, isCompactCo
 import { CommandEchoRow } from './CommandEchoRow';
 import { onNotDelivered, startDeliveryWatch } from './delivery';
 import OverlayScrollbar from './OverlayScrollbar';
+import { latestReply, promptAfter, REPLY_MARGIN_PX, replyUnseen, topInScroller } from './replyAnchor';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Message, TaskStatus } from '../../types';
@@ -88,6 +90,13 @@ export interface TranscriptPaneProps {
    * message, so it belongs with the message, not up in the task bar.
    */
   composerAccessory?: ReactNode;
+  /**
+   * `Task.seenAt`: when the user last had the task open. Read once, as the
+   * pane opens on the task (App marks it seen just after), to tell a reply
+   * written since from one already read (#504). Absent: every reply counts as
+   * seen, and the pane opens at the end.
+   */
+  seenAt?: number | null;
 }
 
 export function TranscriptPane({
@@ -96,6 +105,7 @@ export function TranscriptPane({
   status = null,
   onAnswerInTerminal,
   composerAccessory,
+  seenAt,
 }: TranscriptPaneProps): ReactNode {
   const [messages, setMessages] = useState<Message[]>([]);
   const [limit, setLimit] = useState(PAGE);
@@ -118,6 +128,50 @@ export function TranscriptPane({
    */
   const pageAppliedRef = useRef(false);
 
+  /*
+     A long reply is read from its first line (#504). `replyDoneRef` is the
+     first row of the latest reply already dealt with, placed or left where
+     it was: a reply is considered once, when it arrives, and never again. `undefined` until the
+     pane's first window load has been drawn, which settles it: the reply it
+     holds is new only if the task was last open before it was written
+     (`openSeenAtRef`, `seenAt` as the pane opened).
+  */
+  const replyDoneRef = useRef<number | null | undefined>(undefined);
+  /**
+   * The reply last judged to fit, and its last row then. Claude Code can
+   * write its rows over more than one step; if it grows while the reader
+   * still follows the end, it is judged again. Cleared once they leave the
+   * end: a reply they scrolled away from is never placed.
+   */
+  const fitRef = useRef<{ firstId: number; lastId: number } | null>(null);
+  /** The task the pane last reset for: a session switch within it is not an open. */
+  const resetTaskRef = useRef<number | null | undefined>(undefined);
+  /** The first window load since the pane opened on this session has landed. */
+  const openLoadedRef = useRef(false);
+  const seenAtRef = useRef(seenAt);
+  seenAtRef.current = seenAt;
+  const openSeenAtRef = useRef(seenAt);
+  /**
+   * The reply the view stopped at, held at the top while rows above it
+   * change height (a highlighted code block, an image loading) and the
+   * reader has not scrolled. `top` is the scrollTop last written for it, so
+   * the scroll event that write fires is told from the reader's own.
+   */
+  const pinRef = useRef<{ id: number; top: number; observer: ResizeObserver | null } | null>(null);
+  const unpin = useCallback(() => {
+    pinRef.current?.observer?.disconnect();
+    pinRef.current = null;
+  }, []);
+  /**
+   * Whether the reader was following when the pane went away (another tab
+   * showing); null while it is on screen. Read at the moment it hides,
+   * because a scroll event on the way back in can report "not at the
+   * bottom" (the rows that arrived meanwhile) before the show runs. Kept
+   * here, not in the effect that shows the pane, so a hold a prompt
+   * releases while hidden is honoured on show.
+   */
+  const followingWhenHiddenRef = useRef<boolean | null>(null);
+
   const selectorKey = `${taskId ?? ''}|${sessionId ?? ''}`;
 
   // Reset everything when the pane is pointed at a different session.
@@ -130,7 +184,18 @@ export function TranscriptPane({
     followingRef.current = true;
     setFollowing(true);
     pendingScrollRef.current = 'bottom';
-  }, [selectorKey]);
+    unpin();
+    // The same task on another session (/clear, /resume, a SessionStart
+    // correction): the window is task-scoped, so the reload holds the reply
+    // already dealt with here, and it must not be placed again.
+    const sameTask = taskId !== null && resetTaskRef.current === taskId;
+    resetTaskRef.current = taskId;
+    if (sameTask && replyDoneRef.current !== undefined) return;
+    replyDoneRef.current = undefined;
+    fitRef.current = null;
+    openLoadedRef.current = false;
+    openSeenAtRef.current = seenAtRef.current;
+  }, [selectorKey, taskId, unpin]);
 
   /*
      Window query. `taskId` alone is not merely sufficient, it is strictly more
@@ -195,6 +260,7 @@ export function TranscriptPane({
         // their place, whatever caused the reload.
         if (pendingScrollRef.current === 'anchor') pageAppliedRef.current = true;
         else pendingScrollRef.current = followingRef.current ? 'bottom' : null;
+        openLoadedRef.current = true;
         // Rows already held keep their objects, so only what is new renders.
         setMessages((prev) => keepRowObjects(prev, rows));
         // `limit` keeps the most recent rows, so a full page means there is more
@@ -301,13 +367,119 @@ export function TranscriptPane({
     const el = scrollRef.current;
     // Hidden (another tab is showing): there is no position to read.
     if (!el || el.clientHeight === 0) return;
+    const pin = pinRef.current;
+    // The view was put at a reply's start, and this is that write's own
+    // event: it says nothing about the reader. Their first scroll lets go.
+    const ours = pin !== null && Math.abs(el.scrollTop - pin.top) <= 1;
+    if (pin !== null && !ours) unpin();
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
-    if (atBottom !== followingRef.current) {
+    if (!ours && atBottom !== followingRef.current) {
       followingRef.current = atBottom;
       setFollowing(atBottom);
     }
     if (el.scrollTop < LOAD_PX && hasMore && !loading) loadOlder();
-  }, [hasMore, loading, loadOlder]);
+  }, [hasMore, loading, loadOlder, unpin]);
+
+  const reply = useMemo(() => latestReply(messages), [messages]);
+  const replyRef = useRef(reply);
+  replyRef.current = reply;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+
+  /** Put the view at `top`, a reply's start (row `id`), and hold it there. */
+  const pinReply = useCallback(
+    (el: HTMLElement, id: number, top: number) => {
+      unpin();
+      el.scrollTop = top;
+      followingRef.current = false;
+      setFollowing(false);
+      // Read back: the browser clamps what it cannot scroll to.
+      const pin = { id, top: el.scrollTop, observer: null as ResizeObserver | null };
+      pinRef.current = pin;
+      if (typeof ResizeObserver === 'undefined') return;
+      // A row above the reply that changes height moves the reply; the rows
+      // are the scroller's children, so watching them is watching that.
+      pin.observer = new ResizeObserver(() => {
+        if (pinRef.current !== pin) return;
+        const now = el.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
+        if (!now || el.clientHeight === 0) return;
+        const want = Math.max(0, topInScroller(el, now) - REPLY_MARGIN_PX);
+        if (Math.abs(el.scrollTop - want) <= 1) return;
+        el.scrollTop = want;
+        pin.top = el.scrollTop;
+      });
+      for (const child of Array.from(el.children)) pin.observer.observe(child);
+    },
+    [unpin],
+  );
+
+  /*
+     A reply that has just arrived, for a reader who was following (#504):
+     when its first line would be out of view at the end, the view stops
+     there instead, a small margin above it, and stops following -- the
+     "Latest" pill shows, and ⌥⌘↓ still goes to the end. One that fits is
+     left to the follow below, as before. A reader scrolled up is never
+     moved; the reply counts as placed either way, so it is never placed
+     later. Returns whether the view was put at the reply.
+
+     A reply judged to fit is judged again if more of its rows arrive while
+     the reader still follows the end; never once they have left it.
+
+     Hidden (another tab): nothing can be measured, so the reply waits,
+     unplaced, until the pane is shown again.
+  */
+  const placeReply = useCallback(
+    (el: HTMLElement): boolean => {
+      const r = replyRef.current;
+      if (replyDoneRef.current === undefined) {
+        // Not before this session's first window has been drawn: until then
+        // the rows held can be the last session's.
+        if (!openLoadedRef.current) return false;
+        const opening = r !== null && replyUnseen(r, openSeenAtRef.current);
+        if (!opening) {
+          replyDoneRef.current = r?.firstId ?? null;
+          return false;
+        }
+      } else if (r === null) {
+        return false;
+      } else if (r.firstId === replyDoneRef.current) {
+        // Dealt with. Only one that fitted, has grown since, and is still
+        // followed is looked at again.
+        const fit = fitRef.current;
+        if (fit === null || fit.firstId !== r.firstId) return false;
+        if (!followingRef.current) {
+          fitRef.current = null;
+          return false;
+        }
+        if (r.ids.at(-1) === fit.lastId) return false;
+      }
+      if (r === null) return false;
+      fitRef.current = null;
+      if (!followingRef.current) {
+        replyDoneRef.current = r.firstId;
+        return false;
+      }
+      if (el.clientHeight === 0) return false;
+      replyDoneRef.current = r.firstId;
+      // Its first row drawn: a text row with nothing in it draws nothing.
+      let row: HTMLElement | null = null;
+      let rowId = r.firstId;
+      for (const id of r.ids) {
+        row = el.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
+        rowId = id;
+        if (row) break;
+      }
+      const top = row ? Math.max(0, topInScroller(el, row) - REPLY_MARGIN_PX) : null;
+      // It fits: following to the end shows its first line too.
+      if (top === null || top >= el.scrollHeight - el.clientHeight) {
+        fitRef.current = { firstId: r.firstId, lastId: r.ids.at(-1) ?? r.firstId };
+        return false;
+      }
+      pinReply(el, rowId, top);
+      return true;
+    },
+    [pinReply],
+  );
 
   /*
      After every commit of the pane, not only when `messages` changes: the
@@ -338,6 +510,28 @@ export function TranscriptPane({
       pageAppliedRef.current = false;
       return;
     }
+    // A prompt written below the reply the view is held at -- typed in the
+    // terminal, or released from the outbox -- starts a turn, and the view
+    // follows a running turn: it lets go and goes to the end, as Send does.
+    const pin = pinRef.current;
+    if (pin !== null && promptAfter(messagesRef.current, pin.id)) {
+      unpin();
+      followingRef.current = true;
+      setFollowing(true);
+      // Hidden: the write below does nothing, and the show reads the
+      // following it captured as the pane hid (off: the view was held).
+      if (followingWhenHiddenRef.current !== null) followingWhenHiddenRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      pendingScrollRef.current = null;
+      return;
+    }
+    // Before following to the end: a long reply stops the view at its start.
+    // Run on every commit, so one that lands while the reader is further up
+    // is marked placed then, and never moves them once they come back down.
+    if (placeReply(el)) {
+      pendingScrollRef.current = null;
+      return;
+    }
     if (mode === 'bottom') {
       el.scrollTop = el.scrollHeight;
       pendingScrollRef.current = null;
@@ -352,10 +546,11 @@ export function TranscriptPane({
   const jumpToEnd = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    unpin();
     el.scrollTop = el.scrollHeight;
     followingRef.current = true;
     setFollowing(true);
-  }, []);
+  }, [unpin]);
 
   // Back on screen, or resized: a reader who was following stays at the end.
   // While the pane is hidden (another tab showing) new rows still arrive, but
@@ -365,25 +560,29 @@ export function TranscriptPane({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    // Whether the reader was following when the pane went away. Read at the
-    // moment it hides, because a scroll event on the way back in can report
-    // "not at the bottom" (the rows that arrived meanwhile) before this runs.
-    let followingWhenHidden: boolean | null = null;
+    // Each observer starts from nothing captured, as the local it was did.
+    followingWhenHiddenRef.current = null;
     const ro = new ResizeObserver(() => {
       if (el.clientHeight === 0) {
-        followingWhenHidden ??= followingRef.current;
+        followingWhenHiddenRef.current ??= followingRef.current;
         return;
       }
-      const follow = followingWhenHidden ?? followingRef.current;
-      followingWhenHidden = null;
+      const follow = followingWhenHiddenRef.current ?? followingRef.current;
+      followingWhenHiddenRef.current = null;
       if (!follow) return;
+      // A reply that arrived while the pane was hidden is placed now. As a
+      // reader who was following: a scroll event on the way back in may
+      // already have said otherwise.
+      followingRef.current = true;
+      if (placeReply(el)) return;
       el.scrollTop = el.scrollHeight;
       followingRef.current = true;
       setFollowing(true);
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [inactive]);
+  }, [inactive, placeReply]);
+  useEffect(() => unpin, [unpin]);
 
   // ⌥⌘↓: to the latest message, without having to click into the transcript
   // first (#398: it was ⌘↓, which now steps to the next task). It acts only

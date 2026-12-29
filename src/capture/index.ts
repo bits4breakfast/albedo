@@ -36,6 +36,9 @@ export { compactBoundaryOf, compactSummaryOf, isNoticeLine } from './adapter';
 /** Turn edges and output tokens, for the transcript's working line. */
 export { turnEdgeOf, outputTokensOf } from './adapter';
 
+/** A prompt a person wrote, not one Claude Code or another session put there (#504). */
+export { isTypedPrompt } from './adapter';
+
 /** A slash command Claude Code ran itself, recorded as a `system` line. */
 export { endsLocalCommand, isLocalCommandLine, isLocalCommandStderr } from './adapter';
 
